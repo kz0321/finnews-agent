@@ -82,6 +82,7 @@ async def test_recovery_and_revision_are_bounded():
     record = await Pipeline(FakeRetriever(), provider).run(QUERY)
     assert record.status == "completed", record.error
     assert [c["stage"] for c in record.calls] == ["draft", "verify", "revise", "recheck"]
+    assert set(record.initial_selected_ids).issubset(set(record.selected_ids))
     assert len(set(record.selected_ids)-set(record.initial_selected_ids)) <= 2
     assert sum(t["state"] == "recover" for t in record.trace) == 1
 

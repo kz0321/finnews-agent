@@ -203,7 +203,9 @@ class Pipeline:
                 return record
 
             supported = [f for f in record.brief.findings if f.id not in flagged]
-            pinned = {c for f in supported for c in f.evidence_ids}
+            # Recovery must not drop evidence already cited by draft findings.
+            # Revision and recheck can only operate on evidence retained by the run.
+            pinned = {c for f in record.brief.findings for c in f.evidence_ids}
             if verified.retrieval_queries and any(c.status == "insufficient_evidence" for c in record.checks):
                 trace("recover", query_count=len(verified.retrieval_queries))
                 new = self.retriever.retrieve(" ".join(verified.retrieval_queries), query.as_of,

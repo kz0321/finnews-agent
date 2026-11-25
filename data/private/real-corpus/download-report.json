@@ -1,0 +1,249 @@
+{
+  "requested_documents": 30,
+  "downloaded_documents": 30,
+  "prepared_queries": 25,
+  "human_reviewed_queries": 0,
+  "gold_facts": 0,
+  "downloads": [
+    {
+      "id": "real-aapl-2024-02-01",
+      "url": "https://www.apple.com/newsroom/2024/02/apple-reports-first-quarter-results/",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "5f85af4546ffe5ff25b72efe90c88eb36981e8f421cef4f72127adbf6410957f",
+      "characters": 5068,
+      "retrieved_at": "2026-11-24T10:04:43.638552+00:00"
+    },
+    {
+      "id": "real-aapl-2024-05-02",
+      "url": "https://www.apple.com/newsroom/2024/05/apple-reports-second-quarter-results/",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "1331cca14a17af95d46590f65dee5ed6d45cb29f1983fe47a4f426da90d3f7ee",
+      "characters": 5221,
+      "retrieved_at": "2026-11-24T10:04:44.589793+00:00"
+    },
+    {
+      "id": "real-aapl-2024-08-01",
+      "url": "https://www.apple.com/newsroom/2024/08/apple-reports-third-quarter-results/",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "058e3e8c5b71f9419542a36f84e59633c10eba6a04660f9df823f2d567ec9bcf",
+      "characters": 5025,
+      "retrieved_at": "2026-11-24T10:04:45.313102+00:00"
+    },
+    {
+      "id": "real-aapl-2024-10-31",
+      "url": "https://www.apple.com/newsroom/2024/10/apple-reports-fourth-quarter-results/",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "3e7bd015a4c034b84be64b3f6f8658d5a22a6a761db3ae12d5455c1ecc62a974",
+      "characters": 5329,
+      "retrieved_at": "2026-11-24T10:04:45.979557+00:00"
+    },
+    {
+      "id": "real-aapl-2025-01-30",
+      "url": "https://www.apple.com/newsroom/2025/01/apple-reports-first-quarter-results/",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "c7d6f3d3c9466e9fe2fc2c3797c8f52a37e99475dac90d0fda814ef9c10203f2",
+      "characters": 4886,
+      "retrieved_at": "2026-11-24T10:04:47.588717+00:00"
+    },
+    {
+      "id": "real-msft-2024-01-30",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2024-Q2/press-release-webcast",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "2ca98f2257f515b41d76a5632ab632bd189bdba8ba8283498f4c74f1c7338546",
+      "characters": 23377,
+      "retrieved_at": "2026-11-24T10:04:49.119084+00:00"
+    },
+    {
+      "id": "real-msft-2024-01-30-performance",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2024-Q2/performance",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "7aee26420cd57b8235c0202e9ffbd4f4dfdadce50cb1e0adcd9cbbf0615d0766",
+      "characters": 2972,
+      "retrieved_at": "2026-11-24T10:04:50.468274+00:00"
+    },
+    {
+      "id": "real-msft-2024-04-25",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2024-Q3/press-release-webcast",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "70e080e42d5c98f1d13525b964adc0cb20ae10b3035dffc144c37640a0524d79",
+      "characters": 20477,
+      "retrieved_at": "2026-11-24T10:04:51.594319+00:00"
+    },
+    {
+      "id": "real-msft-2024-04-25-performance",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2024-Q3/performance",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "d4b21a1d4241c4861546f0238174a7958c14559b37a4057effddacea8a696bb1",
+      "characters": 2548,
+      "retrieved_at": "2026-11-24T10:04:52.691039+00:00"
+    },
+    {
+      "id": "real-msft-2024-07-30",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2024-Q4/press-release-webcast",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "e19355b4a1d88dfa60c38a32904824670dfb79ce1924549512f676c3fecba95d",
+      "characters": 24391,
+      "retrieved_at": "2026-11-24T10:04:53.874935+00:00"
+    },
+    {
+      "id": "real-msft-2024-07-30-performance",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2024-Q4/performance",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "e87b911dba6e1711bcdd1c2f3c44da408846cca2a8996fc4b8fa1bdbbd83baff",
+      "characters": 2922,
+      "retrieved_at": "2026-11-24T10:04:54.736061+00:00"
+    },
+    {
+      "id": "real-msft-2024-10-30",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2025-Q1/press-release-webcast",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "8cb00b54c5a37c12ddcd42f161f590030bb8a09386f0896b98a89b55534856bf",
+      "characters": 19110,
+      "retrieved_at": "2026-11-24T10:04:55.736703+00:00"
+    },
+    {
+      "id": "real-msft-2024-10-30-performance",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2025-Q1/performance",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "bee7d0116acbfbc8f0869cadae1b1b2170d012968a5fd630b7f075f182918075",
+      "characters": 2193,
+      "retrieved_at": "2026-11-24T10:04:56.644369+00:00"
+    },
+    {
+      "id": "real-msft-2025-01-29",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2025-Q2/press-release-webcast",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "678d880e184b72607e21448cb910f4489c189dd2da502c023923df5c71ac3318",
+      "characters": 20806,
+      "retrieved_at": "2026-11-24T10:04:57.727863+00:00"
+    },
+    {
+      "id": "real-msft-2025-01-29-performance",
+      "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2025-Q2/performance",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "9a6fc0b22044bb014433a892a3f3b899eca3d31a706e8f269237c33751e52dce",
+      "characters": 2258,
+      "retrieved_at": "2026-11-24T10:04:58.539025+00:00"
+    },
+    {
+      "id": "real-nvda-2024-02-21",
+      "url": "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-fourth-quarter-and-fiscal-2024",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "316b12a5ee3f95ef146b693528f091f685ad4f6b17e1867478a0fa004530f899",
+      "characters": 23260,
+      "retrieved_at": "2026-11-24T10:05:00.385986+00:00"
+    },
+    {
+      "id": "real-nvda-2024-05-22",
+      "url": "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-first-quarter-fiscal-2025",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "40c57aadb8c8e4473bbdaa74d4ed9dd9183cccbb5e00462bf6809bdeaba35fa1",
+      "characters": 20338,
+      "retrieved_at": "2026-11-24T10:05:01.428853+00:00"
+    },
+    {
+      "id": "real-nvda-2024-08-28",
+      "url": "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-second-quarter-fiscal-2025",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "feb34a7d0f0374247f41194bc7816974fdf9f5aa419933cb6215fe60aeed41b1",
+      "characters": 23843,
+      "retrieved_at": "2026-11-24T10:05:02.334855+00:00"
+    },
+    {
+      "id": "real-nvda-2024-11-20",
+      "url": "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-third-quarter-fiscal-2025",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "7564a6603985b10b0337b339f8f8081b8c76117cbf2dd526f63a3d39c73883a1",
+      "characters": 23812,
+      "retrieved_at": "2026-11-24T10:05:03.295386+00:00"
+    },
+    {
+      "id": "real-nvda-2025-02-26",
+      "url": "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-fourth-quarter-and-fiscal-2025",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "3ae872c713d520fcb09fa229ca976af4c0273f1813cdfe6b90744b22cf5e0222",
+      "characters": 24210,
+      "retrieved_at": "2026-11-24T10:05:04.775181+00:00"
+    },
+    {
+      "id": "real-amzn-2024-02-01",
+      "url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872424000006/amzn-20231231xex991.htm",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "410ff1f31565a4c6ef2f0b19a79336cc58f742b1b5e3bb4fbd401e2f5a9290d6",
+      "characters": 63006,
+      "retrieved_at": "2026-11-24T10:47:42.968120+00:00"
+    },
+    {
+      "id": "real-amzn-2024-04-30",
+      "url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872424000081/amzn-20240331xex991.htm",
+      "status": "manual_snapshot_needs_date_and_content_review",
+      "content_hash": "25d0899db590f5d24babd41e2a7086e37a7290f935106b83a34a0bfe11e8c330",
+      "characters": 59925,
+      "retrieved_at": "2026-11-24T11:03:52.291633+00:00"
+    },
+    {
+      "id": "real-amzn-2024-08-01",
+      "url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872424000128/amzn-20240630xex991.htm",
+      "status": "manual_snapshot_needs_date_and_content_review",
+      "content_hash": "1b12cd5b2a75a6b7c7498e2aba85509060948e8cbc20cc529d538d7d01ddfd41",
+      "characters": 38472,
+      "retrieved_at": "2026-11-24T11:03:52.728700+00:00"
+    },
+    {
+      "id": "real-amzn-2024-10-31",
+      "url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872424000158/amzn-20240930xex991.htm",
+      "status": "manual_snapshot_needs_date_and_content_review",
+      "content_hash": "686b250528a86b6a1304d4f6b773696a0ccd98f9d00f658e346c04813daf44ed",
+      "characters": 39732,
+      "retrieved_at": "2026-11-24T11:03:53.043721+00:00"
+    },
+    {
+      "id": "real-amzn-2025-02-06",
+      "url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872425000002/amzn-20241231xex991.htm",
+      "status": "manual_snapshot_needs_date_and_content_review",
+      "content_hash": "b14077101db6109462784b22eb7ae562a85929cea44106116d6e2c8e03b1264f",
+      "characters": 41112,
+      "retrieved_at": "2026-11-24T11:03:53.353533+00:00"
+    },
+    {
+      "id": "real-googl-2024-01-30",
+      "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204424000014/googexhibit991q42023.htm",
+      "status": "cached_existing_snapshot_needs_date_and_content_review",
+      "content_hash": "f07f82e8a123116e90cf3e690eefcb5358835143a9e9a957c792a110c649fcc2",
+      "characters": 29637,
+      "retrieved_at": "2026-11-24T10:47:46.158956+00:00"
+    },
+    {
+      "id": "real-googl-2024-04-25",
+      "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204424000047/googexhibit991q12024.htm",
+      "status": "manual_snapshot_needs_date_and_content_review",
+      "content_hash": "28195ae294a1806afad971aadf3dbaa055ae748120bb73e77631907b8f8c9949",
+      "characters": 29035,
+      "retrieved_at": "2026-11-24T11:03:53.656350+00:00"
+    },
+    {
+      "id": "real-googl-2024-07-23",
+      "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204424000076/googexhibit991q22024.htm",
+      "status": "manual_snapshot_needs_date_and_content_review",
+      "content_hash": "bcbd2ff833c3d0facc9f643e3e0d08ca13ef58c3ea85f40b5fa24b994d71059a",
+      "characters": 25642,
+      "retrieved_at": "2026-11-24T11:03:53.855704+00:00"
+    },
+    {
+      "id": "real-googl-2024-10-29",
+      "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204424000115/googexhibit991q32024.htm",
+      "status": "manual_snapshot_needs_date_and_content_review",
+      "content_hash": "60cc74fa273b927ec07b4771c532966526794a889efa5b1d1e3f3d755a8629d8",
+      "characters": 27138,
+      "retrieved_at": "2026-11-24T11:03:54.022958+00:00"
+    },
+    {
+      "id": "real-googl-2025-02-04",
+      "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204425000010/googexhibit991q42024.htm",
+      "status": "manual_snapshot_needs_date_and_content_review",
+      "content_hash": "ec7eef0b57e321a75cf4f70edad4b39c40948c07488a7672eeacb8d9ff0c4cca",
+      "characters": 29214,
+      "retrieved_at": "2026-11-24T11:03:54.195527+00:00"
+    }
+  ]
+}

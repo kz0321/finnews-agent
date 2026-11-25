@@ -1,0 +1,33 @@
+{
+  "requested_documents": 3,
+  "downloaded_documents": 3,
+  "prepared_queries": 3,
+  "human_reviewed_queries": 0,
+  "gold_facts": 0,
+  "downloads": [
+    {
+      "id": "real-aapl-2024-02-01",
+      "url": "https://www.apple.com/newsroom/2024/02/apple-reports-first-quarter-results/",
+      "status": "downloaded_needs_date_and_content_review",
+      "content_hash": "5f85af4546ffe5ff25b72efe90c88eb36981e8f421cef4f72127adbf6410957f",
+      "characters": 5068,
+      "retrieved_at": "2026-11-24T10:04:03.250293+00:00"
+    },
+    {
+      "id": "real-aapl-2024-05-02",
+      "url": "https://www.apple.com/newsroom/2024/05/apple-reports-second-quarter-results/",
+      "status": "downloaded_needs_date_and_content_review",
+      "content_hash": "1331cca14a17af95d46590f65dee5ed6d45cb29f1983fe47a4f426da90d3f7ee",
+      "characters": 5221,
+      "retrieved_at": "2026-11-24T10:04:04.562157+00:00"
+    },
+    {
+      "id": "real-aapl-2024-08-01",
+      "url": "https://www.apple.com/newsroom/2024/08/apple-reports-third-quarter-results/",
+      "status": "downloaded_needs_date_and_content_review",
+      "content_hash": "058e3e8c5b71f9419542a36f84e59633c10eba6a04660f9df823f2d567ec9bcf",
+      "characters": 5025,
+      "retrieved_at": "2026-11-24T10:04:06.114020+00:00"
+    }
+  ]
+}

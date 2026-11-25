@@ -20,7 +20,7 @@ from bs4 import BeautifulSoup
 
 
 ROOT = Path(__file__).resolve().parents[1]
-HOSTS = {"www.apple.com", "www.microsoft.com", "nvidianews.nvidia.com", "ir.aboutamazon.com", "abc.xyz"}
+HOSTS = {"www.apple.com", "www.microsoft.com", "nvidianews.nvidia.com", "ir.aboutamazon.com", "abc.xyz","www.sec.gov"}
 
 
 def fetch_html(client, url: str) -> tuple[str, str]:
@@ -81,6 +81,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path, default=ROOT / "data/evaluation/real_plan.json")
     parser.add_argument("--output", type=Path, default=ROOT / "data/private/real-corpus")
+    parser.add_argument("--manual-dir", type=Path, default=ROOT / "data/private/manual-sources")
     parser.add_argument("--limit", type=int, default=None, help="Optional development smoke subset, never a complete benchmark")
     parser.add_argument("--delay", type=float, default=0.6)
     parser.add_argument("--resume", action="store_true", help="Reuse verified downloaded originals in this output directory")
@@ -108,6 +109,39 @@ def main():
                 log.append({"id": source["id"], "url": source["url"], "status": "cached_existing_snapshot_needs_date_and_content_review", "content_hash": source["content_hash"], "characters": len(source["text"]), "retrieved_at": source["retrieved_at"]})
                 print(f"CACHED {source['id']}", flush=True)
                 continue
+            manual_files = {
+                "real-amzn-2024-02-01": "amazon20240201.html",
+                "real-amzn-2024-04-30": "amazon20240430.html",
+                "real-amzn-2024-08-01": "amazon20240801.html",
+                "real-amzn-2024-10-31": "amazon20241031.html",
+                "real-amzn-2025-02-06": "amazon20250206.html",
+                "real-googl-2024-01-30": "alphabet20240130.html",
+                "real-googl-2024-04-25": "alphabet20240425.html",
+                "real-googl-2024-07-23": "alphabet20240723.html",
+                "real-googl-2024-10-29": "alphabet20241029.html",
+                "real-googl-2025-02-04": "alphabet20250204.html",
+            }
+            manual_file = args.manual_dir / manual_files[seed["id"]] if seed["id"] in manual_files else None
+            if manual_file is not None and manual_file.exists():
+                try:
+                    html = manual_file.read_bytes().decode("windows-1252", errors="replace")
+                    text = extract_text(html)
+                    saved_url = re.search(r"saved from url=\([^)]*\)(https://[^ \t\r\n]+)", html)
+                    source_url = saved_url.group(1) if saved_url else seed["url"]
+                    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                    if digest in seen_hashes:
+                        raise ValueError("Duplicate normalized original text; do not inflate document count")
+                    seen_hashes.add(digest)
+                    source = {key: seed[key] for key in ("id", "company", "title", "published_at")}
+                    source.update(url=source_url, text=text, retrieved_at=stamp, content_hash=digest)
+                    sources.append(source)
+                    log.append({"id": seed["id"], "url": source_url, "status": "manual_snapshot_needs_date_and_content_review", "content_hash": digest, "characters": len(text), "retrieved_at": stamp})
+                    print(f"OK-MANUAL {seed['id']}: {len(text)} characters", flush=True)
+                    continue
+                except Exception as exc:
+                    log.append({"id": seed["id"], "url": seed["url"], "status": "failed", "error": f"{type(exc).__name__}: {exc}", "retrieved_at": stamp})
+                    print(f"FAILED {seed['id']}: {type(exc).__name__}", flush=True)
+                    continue
             try:
                 html, final_url = fetch_html(client, seed["url"])
                 text = extract_text(html)
