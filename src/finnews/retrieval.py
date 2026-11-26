@@ -5,15 +5,17 @@ MiniLMEncoder is the actual CPU semantic retriever used by non-demo runs.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
 import re
 import tempfile
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from datetime import date, timedelta
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from rank_bm25 import BM25Okapi
@@ -23,6 +25,31 @@ from .models import Chunk
 TOKEN_PATTERN = re.compile(r"[$€£]?\d[\d,]*(?:\.\d+)?%?|[A-Za-z][A-Za-z0-9]*(?:[-'][A-Za-z0-9]+)*|[^\w\s]", re.UNICODE)
 CHUNK_VERSION = "sentence-offset-v1"
 MINILM_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+MAX_EVIDENCE_CHUNKS = 8
+DEFAULT_MAX_CHUNKS_PER_SOURCE = 3
+SMALL_POOL_MAX_CHUNKS_PER_SOURCE = 8
+EVIDENCE_CONTEXT_BUDGET = 8000
+CL100K_CONTEXT_BUDGET = 2000
+_VECTOR_MEMORY_CACHE_LIMIT = 2048
+_VECTOR_MEMORY_CACHE = OrderedDict()
+_VECTOR_MEMORY_CACHE_LOCK = Lock()
+
+
+def _cached_vector(key):
+    with _VECTOR_MEMORY_CACHE_LOCK:
+        vector = _VECTOR_MEMORY_CACHE.get(key)
+        if vector is not None:
+            _VECTOR_MEMORY_CACHE.move_to_end(key)
+        return vector
+
+
+def _remember_vector(key, vector):
+    value = np.asarray(vector, dtype=np.float32).copy()
+    with _VECTOR_MEMORY_CACHE_LOCK:
+        _VECTOR_MEMORY_CACHE[key] = value
+        _VECTOR_MEMORY_CACHE.move_to_end(key)
+        while len(_VECTOR_MEMORY_CACHE) > _VECTOR_MEMORY_CACHE_LIMIT:
+            _VECTOR_MEMORY_CACHE.popitem(last=False)
 
 
 def financial_tokens(text):
@@ -87,6 +114,15 @@ def _token_length(tokenizer, text):
     return len(tokenizer.encode(text, add_special_tokens=False))
 
 
+def _token_offsets(tokenizer, text):
+    backend = getattr(tokenizer, "backend_tokenizer", None)
+    if backend is not None:
+        backend = copy.deepcopy(backend)
+        backend.no_truncation()
+        return backend.encode(text, add_special_tokens=False).offsets
+    return tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)["offset_mapping"]
+
+
 def _short_title(title, tokenizer, budget=48):
     offsets = tokenizer(title, add_special_tokens=False, return_offsets_mapping=True)["offset_mapping"]
     if len(offsets) <= budget:
@@ -105,7 +141,7 @@ def build_chunks(source, tokenizer=None):
     The caller must use the same tokenizer as the intended encoder.
     """
     tokenizer = tokenizer or RegexTokenizer()
-    offsets = tokenizer(source.text, add_special_tokens=False, return_offsets_mapping=True)["offset_mapping"]
+    offsets = _token_offsets(tokenizer, source.text)
     offsets = [(int(a), int(b)) for a, b in offsets if b > a]
     if not offsets:
         return []
@@ -177,11 +213,13 @@ def _too_overlapping(chunk, selected):
     return False
 
 
-def select_evidence(ranked_chunks, as_of, window_days, pinned_ids=(), limit=8, token_budget=2000):
+def select_evidence(ranked_chunks, as_of, window_days, pinned_ids=(), limit=MAX_EVIDENCE_CHUNKS,
+                    token_budget=2000, max_per_source=DEFAULT_MAX_CHUNKS_PER_SOURCE):
     """Greedy shared caps with protected evidence; impossible pins fail explicitly."""
     if isinstance(as_of, str):
         as_of = date.fromisoformat(as_of)
-    if window_days not in {7, 30} or not 0 <= limit <= 8 or token_budget < 0:
+    if (window_days not in {7, 30} or not 0 <= limit <= MAX_EVIDENCE_CHUNKS or token_budget < 0
+            or not 1 <= max_per_source <= MAX_EVIDENCE_CHUNKS):
         raise ValueError("Invalid evidence selection limits")
     begin = as_of - timedelta(days=window_days - 1)
     pinned = set(pinned_ids)
@@ -194,7 +232,7 @@ def select_evidence(ranked_chunks, as_of, window_days, pinned_ids=(), limit=8, t
     ordered = [c for c in candidates.values() if c.id in pinned] + [c for c in candidates.values() if c.id not in pinned]
     selected, counts, backgrounds = [], Counter(), 0
     for chunk in ordered:
-        allowed = (len(selected) < limit and counts[chunk.source_id] < 3
+        allowed = (len(selected) < limit and counts[chunk.source_id] < max_per_source
                    and (not chunk.background or backgrounds < 2)
                    and not _too_overlapping(chunk, selected)
                    and context_token_count(render_context(selected + [chunk])) <= token_budget)
@@ -229,12 +267,18 @@ class Retriever:
             fingerprint = json.dumps({"encoder": self.encoder.model_id, "text": text}, ensure_ascii=False)
             cache = self.cache_dir / (hashlib.sha256(fingerprint.encode()).hexdigest() + ".npz")
             paths.append(cache)
+            vector = _cached_vector(cache.stem)
+            if vector is not None and vector.ndim == 1 and vector.size == 384 and np.isfinite(vector).all():
+                vectors[index] = vector
+                self.cached_vectors += 1
+                continue
             if cache.exists():
                 try:
                     with np.load(cache, allow_pickle=False) as data:
                         vector = data["vector"]
                     if vector.ndim == 1 and vector.size == 384 and np.isfinite(vector).all():
                         vectors[index] = vector
+                        _remember_vector(cache.stem, vector)
                         self.cached_vectors += 1
                         continue
                 except (OSError, ValueError, KeyError):
@@ -245,6 +289,7 @@ class Retriever:
             self.encoded_vectors += len(missing)
             for index, vector in zip(missing, generated, strict=True):
                 vectors[index] = vector
+                _remember_vector(paths[index].stem, vector)
                 with tempfile.NamedTemporaryFile(dir=self.cache_dir, suffix=".npz", delete=False) as handle:
                     temp_path = Path(handle.name)
                     np.savez_compressed(handle, vector=vector)
@@ -256,7 +301,9 @@ class Retriever:
         self._vectors = _normalize(np.stack(vectors))
         return self._vectors
 
-    def retrieve(self, query, as_of, window_days, mode="hybrid", pinned_ids=(), exclude_ids=(), limit=8):
+    def retrieve(self, query, as_of, window_days, mode="hybrid", pinned_ids=(), exclude_ids=(),
+                 limit=MAX_EVIDENCE_CHUNKS, token_budget=2000,
+                 max_per_source=DEFAULT_MAX_CHUNKS_PER_SOURCE):
         started = time.perf_counter()
         timing = {"mode": mode, "index_seconds": 0.0, "query_embedding_seconds": 0.0}
         if mode not in {"bm25", "hybrid"}:
@@ -300,7 +347,8 @@ class Retriever:
         # A pin may fall outside either top-20 list; keep it available explicitly.
         ranked.extend(c for c in self.chunks if c.id in set(pinned_ids) and c.id not in excluded)
         selection_started = time.perf_counter()
-        selected = select_evidence(ranked, as_of, window_days, pinned_ids=pinned_ids, limit=limit)
+        selected = select_evidence(ranked, as_of, window_days, pinned_ids=pinned_ids, limit=limit,
+                                   token_budget=token_budget, max_per_source=max_per_source)
         timing.update(selection_seconds=time.perf_counter() - selection_started,
                       total_seconds=time.perf_counter() - started, eligible_chunks=len(eligible),
                       selected_chunks=len(selected), cached_vectors=self.cached_vectors,

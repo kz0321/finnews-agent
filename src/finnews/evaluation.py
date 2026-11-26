@@ -343,7 +343,10 @@ def aggregate_human_scores(dataset: dict, runs: Iterable[Any], annotations: list
 
 def retrieval_metrics(dataset: dict, runs: Iterable[Any], chunks_by_run: dict, split: str = "test") -> dict:
     """Paired reference coverage, including missing/failed attempts in denominator."""
-    queries = {q["id"]: q for q in dataset["queries"] if q.get("split") == split}
+    if split not in {"dev", "test", "all"}:
+        raise ValueError("split must be dev, test or all")
+    queries = {q["id"]: q for q in dataset["queries"]
+               if split == "all" or q.get("split") == split}
     records = {}
     for run in runs:
         run = _dict(run)
@@ -393,6 +396,7 @@ def main() -> int:
             cmd.add_argument("--adjudicated", type=Path)
         else:
             cmd.add_argument("--chunks", type=Path, required=True)
+            cmd.add_argument("--split", choices=["dev", "test", "all"], default="test")
     args = parser.parse_args()
     runs = json.loads(args.runs.read_text(encoding="utf-8"))
     if args.command == "export-blind":
@@ -402,7 +406,7 @@ def main() -> int:
         dataset = load_dataset(args.dataset)
         if args.command == "retrieval":
             per_run = json.loads(args.chunks.read_text(encoding="utf-8"))
-            result = retrieval_metrics(dataset, runs, per_run)
+            result = retrieval_metrics(dataset, runs, per_run, args.split)
         else:
             annotations = read_annotation_csv(args.annotations, args.mapping)
             if args.secondary:

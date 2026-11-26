@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from finnews.followup import answer_question, requested_finding
+from finnews.followup import _evidence, answer_question, requested_finding
 from finnews.models import Brief, Chunk, Finding, Query, RunRecord, Source
 from finnews.presentation import highlighted_html, publication_timeline, reader_document
 from finnews.service import DEMO_DATASET, load_corpus, research
@@ -70,6 +70,22 @@ def test_second_finding_means_display_position_not_missing_id():
     assert requested_finding(record, "第二条结论什么意思？").id == "F3"
     assert requested_finding(record, "解释一下 F1").id == "F1"
     assert requested_finding(record, "第九条") is None
+
+
+@pytest.mark.parametrize("counter,budget", [("bytes", 6000), ("cl100k", 1500)])
+def test_followup_selection_preserves_merged_budget_and_small_pool_policy(monkeypatch, counter, budget):
+    record, chunk, _ = bundle()
+    monkeypatch.setenv("FINNEWS_TOKEN_COUNTER", counter)
+    observed = {}
+    def select(chunks, as_of, days, **kwargs):
+        observed.update(kwargs)
+        return list(chunks)
+    monkeypatch.setattr("finnews.followup.select_evidence", select)
+    _evidence(record, [chunk], "收入是多少？", [])
+    assert observed["token_budget"] == budget and observed["max_per_source"] == 8
+    record.query.source_ids = ["s1", "s2", "s3"]
+    _evidence(record, [chunk], "收入是多少？", [])
+    assert observed["max_per_source"] == 3
 
 
 async def test_offline_questions_extract_evidence_and_abstain(tmp_path):

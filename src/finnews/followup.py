@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from typing import Literal
 
@@ -11,7 +12,8 @@ from pydantic import Field
 from .models import Brief, Finding, FindingCheck, Record, Verification
 from .pipeline import _prompt, deterministic_checks, parse_json
 from .providers import HostedProvider, ProviderError
-from .retrieval import financial_tokens, render_context, select_evidence
+from .retrieval import (DEFAULT_MAX_CHUNKS_PER_SOURCE, SMALL_POOL_MAX_CHUNKS_PER_SOURCE,
+                        financial_tokens, render_context, select_evidence)
 
 
 class AnswerDraft(Record):
@@ -68,8 +70,10 @@ def _evidence(record, chunks, question, history):
     ranked = sorted(available, key=lambda c: (
         -(int(target is not None and c.id in target.evidence_ids)),
         -len(terms & set(financial_tokens(c.title + " " + c.text))), c.id))
+    token_budget = 1500 if os.getenv("FINNEWS_TOKEN_COUNTER", "bytes") == "cl100k" else 6000
+    per_source = SMALL_POOL_MAX_CHUNKS_PER_SOURCE if len(record.query.source_ids) <= 2 else DEFAULT_MAX_CHUNKS_PER_SOURCE
     return select_evidence(ranked, record.query.as_of, record.query.window_days,
-                           limit=6, token_budget=6000), target
+                           limit=6, token_budget=token_budget, max_per_source=per_source), target
 
 
 def _demo_answer(answer, record, selected, target):

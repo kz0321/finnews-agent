@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "dataset_kind": "real",
+  "status": "unreviewed_snapshot_not_a_completed_benchmark",
+  "description": "Private downloaded originals. Seed dates and candidate spans require human review; gold_facts intentionally empty.",
+  "sources": [
+    {
+      "id": "real-aapl-2024-02-01",
+      "company": "AAPL",
+      "title": "AAPL official earnings release 2024-02-01",
+      "published_at": "2024-02-01",
+      "url": "https://www.apple.com/newsroom/2024/02/apple-reports-first-quarter-results/",
+      "text": "PRESS RELEASE\nFebruary 1, 2024\nApple reports first quarter results\nServices revenue reaches new all-time record\nEPS up 16 percent to new all-time high\nCUPERTINO, CALIFORNIA\nApple today announced financial results for its fiscal 2024 first quarter ended December 30, 2023. The Company posted quarterly revenue of $119.6 billion, up 2 percent year over year, and quarterly earnings per diluted share of $2.18, up 16 percent year over year.\n“Today Apple is reporting revenue growth for the December quarter fueled by iPhone sales, and an all-time revenue record in Services,” said Tim Cook, Apple’s CEO. “We are pleased to announce that our installed base of active devices has now surpassed 2.2 billion, reaching an all-time high across all products and geographic segments. And as customers begin to experience the incredible Apple Vision Pro tomorrow, we are committed as ever to the pursuit of groundbreaking innovation — in line with our values and on behalf of our customers.”\n“Our December quarter top-line performance combined with margin expansion drove an all-time record EPS of $2.18, up 16 percent from last year,” said Luca Maestri, Apple’s CFO. “During the quarter, we generated nearly $40 billion of operating cash flow, and returned almost $27 billion to our shareholders. We are confident in our future, and continue to make significant investments across our business to support our long-term growth plans.”\nApple’s board of directors has declared a cash dividend of $0.24 per share of the Company’s common stock. The dividend is payable on February 15, 2024 to shareholders of record as of the close of business on February 12, 2024.\nBased on the Company’s fiscal calendar, the Company’s fiscal 2024 first quarter had 13 weeks, while the Company’s fiscal 2023 first quarter had 14 weeks.\nApple will provide live streaming of its Q1 2024 financial results conference call beginning at 2:00 p.m. PT on February 1, 2024 at\napple.com/investor/earnings-call\n. The webcast will be available for replay for approximately two weeks thereafter.\nShare article\nMedia\nConsolidated Financial Statements\nView PDF\nApple periodically provides information for investors on its corporate website,\napple.com\n, and its investor relations website,\ninvestor.apple.com\n. This includes press releases and other information about financial performance, reports filed or furnished with the SEC, information on corporate governance, and details related to its annual meeting of shareholders.\nThis press release contains forward-looking statements, within the meaning of the Private Securities Litigation Reform Act of 1995. These forward-looking statements include without limitation those about payment of the Company’s quarterly dividend. These statements involve risks and uncertainties, and actual results may differ materially from any future results expressed or implied by the forward-looking statements. Risks and uncertainties include without limitation: effects of global and regional economic conditions, including as a result of government policies, war, terrorism, natural disasters, and public health issues; risks relating to the design, manufacture, introduction, and transition of products and services in highly competitive and rapidly changing markets, including from reliance on third parties for components, technology, manufacturing, applications, and content; risks relating to information technology system failures, network disruptions, and failure to protect, loss of, or unauthorized access to, or release of, data; and effects of unfavorable legal proceedings, government investigations, and complex and changing laws and regulations. More information on these risks and other potential factors that could affect the Company’s business, reputation, results of operations, financial condition, and stock price is included in the Company’s filings with the SEC, including in the “Risk Factors” and “Management’s Discussion and Analysis of Financial Condition and Results of Operations” sections of the Company’s most recently filed periodic reports on Form 10-K and Form 10-Q and subsequent filings. The Company assumes no obligation to update any forward-looking statements, which speak only as of the date they are made.\nAbout Apple\nApple revolutionized personal technology with the introduction of the Macintosh in 1984. Today, Apple leads the world in innovation with iPhone, iPad, Mac, Apple Watch, and Apple TV. Apple’s five software platforms — iOS, iPadOS, macOS, watchOS, and tvOS — provide seamless experiences across all Apple devices and empower people with breakthrough services including the App Store, Apple Music, Apple Pay, and iCloud. Apple’s more than 100,000 employees are dedicated to making the best products on earth, and to leaving the world better than we found it.\nPress Contact\nApple Media Helpline\nmedia.help@apple.com\nApple Media Helpline\nmedia.uk@apple.com\n© 2024 Apple Inc. All rights reserved. Apple and the Apple logo are trademarks of Apple. Other company and product names may be trademarks of their respective owners.",
+      "retrieved_at": "2026-11-24T10:04:03.250293+00:00",
+      "content_hash": "5f85af4546ffe5ff25b72efe90c88eb36981e8f421cef4f72127adbf6410957f"
+    },
+    {
+      "id": "real-aapl-2024-05-02",
+      "company": "AAPL",
+      "title": "AAPL official earnings release 2024-05-02",
+      "published_at": "2024-05-02",
+      "url": "https://www.apple.com/newsroom/2024/05/apple-reports-second-quarter-results/",
+      "text": "PRESS RELEASE\nMay 2, 2024\nApple reports second quarter results\nServices revenue reaches new all-time record\nEPS sets March quarter record\nCUPERTINO, CALIFORNIA\nApple today announced financial results for its fiscal 2024 second quarter ended March 30, 2024. The Company posted quarterly revenue of $90.8 billion, down 4 percent year over year, and quarterly earnings per diluted share of $1.53.\n“Today Apple is reporting revenue of $90.8 billion for the March quarter, including an all-time revenue record in Services,” said Tim Cook, Apple’s CEO. “During the quarter, we were thrilled to launch Apple Vision Pro and to show the world the potential that spatial computing unlocks. We’re also looking forward to an exciting product announcement next week and an incredible Worldwide Developers Conference next month. As always, we are focused on providing the very best products and services for our customers, and doing so while living up to the core values that drive us.”\n“Thanks to very high levels of customer satisfaction and loyalty, our active installed base of devices has reached a new all-time high across all products and all geographic segments, and our business performance drove a new EPS record for the March quarter,” said Luca Maestri, Apple’s CFO. “Given our confidence in Apple’s future and the value we see in our stock, our Board has authorized an additional $110 billion for share repurchases. We are also raising our quarterly dividend for the twelfth year in a row.”\nApple’s board of directors has declared a cash dividend of $0.25 per share of the Company’s common stock, an increase of 4 percent. The dividend is payable on May 16, 2024 to shareholders of record as of the close of business on May 13, 2024. The board of directors has also authorized an additional program to repurchase up to $110 billion of the Company’s common stock.\nApple will provide live streaming of its Q2 2024 financial results conference call beginning at 2:00 p.m. PT on May 2, 2024 at\napple.com/investor/earnings-call\n. The webcast will be available for replay for approximately two weeks thereafter.\nShare article\nMedia\nConsolidated Financial Statements\nView PDF\nApple periodically provides information for investors on its corporate website,\napple.com\n, and its investor relations website,\ninvestor.apple.com\n. This includes press releases and other information about financial performance, reports filed or furnished with the SEC, information on corporate governance, and details related to its annual meeting of shareholders.\nThis press release contains forward-looking statements, within the meaning of the Private Securities Litigation Reform Act of 1995. These forward-looking statements include without limitation those about the Company’s plans for return of capital, the payment of its quarterly dividend, and future business plans. These statements involve risks and uncertainties, and actual results may differ materially from any future results expressed or implied by the forward-looking statements. Risks and uncertainties include without limitation: effects of global and regional economic conditions, including as a result of government policies, war, terrorism, natural disasters, and public health issues; risks relating to the design, manufacture, introduction, and transition of products and services in highly competitive and rapidly changing markets, including from reliance on third parties for components, technology, manufacturing, applications, and content; risks relating to information technology system failures, network disruptions, and failure to protect, loss of, or unauthorized access to, or release of, data; and effects of unfavorable legal proceedings, government investigations, and complex and changing laws and regulations. More information on these risks and other potential factors that could affect the Company’s business, reputation, results of operations, financial condition, and stock price is included in the Company’s filings with the SEC, including in the “Risk Factors” and “Management’s Discussion and Analysis of Financial Condition and Results of Operations” sections of the Company’s most recently filed periodic reports on Form 10-K and Form 10-Q and subsequent filings. The Company assumes no obligation to update any forward-looking statements, which speak only as of the date they are made.\nAbout Apple\nApple revolutionized personal technology with the introduction of the Macintosh in 1984. Today, Apple leads the world in innovation with iPhone, iPad, Mac, AirPods, Apple Watch, and Apple Vision Pro. Apple’s six software platforms — iOS, iPadOS, macOS, watchOS, visionOS, and tvOS — provide seamless experiences across all Apple devices and empower people with breakthrough services including the App Store, Apple Music, Apple Pay, iCloud, and Apple TV+. Apple’s more than 150,000 employees are dedicated to making the best products on earth and to leaving the world better than we found it.\nPress Contact\nApple Media Helpline\nmedia.help@apple.com\nApple Media Helpline\nmedia.uk@apple.com\n© 2024 Apple Inc. All rights reserved. Apple and the Apple logo are trademarks of Apple. Other company and product names may be trademarks of their respective owners.",
+      "retrieved_at": "2026-11-24T10:04:04.562157+00:00",
+      "content_hash": "1331cca14a17af95d46590f65dee5ed6d45cb29f1983fe47a4f426da90d3f7ee"
+    },
+    {
+      "id": "real-aapl-2024-08-01",
+      "company": "AAPL",
+      "title": "AAPL official earnings release 2024-08-01",
+      "published_at": "2024-08-01",
+      "url": "https://www.apple.com/newsroom/2024/08/apple-reports-third-quarter-results/",
+      "text": "PRESS RELEASE\nAugust 1, 2024\nApple reports third quarter results\nJune quarter records for Revenue and EPS\nServices revenue reaches new all-time high\nCUPERTINO, CALIFORNIA\nApple today announced financial results for its fiscal 2024 third quarter ended June 29, 2024. The Company posted quarterly revenue of $85.8 billion, up 5 percent year over year, and quarterly earnings per diluted share of $1.40, up 11 percent year over year.\n“Today Apple is reporting a new June quarter revenue record of $85.8 billion, up 5 percent from a year ago,” said Tim Cook, Apple’s CEO. “During the quarter, we were excited to announce incredible updates to our software platforms at our Worldwide Developers Conference, including Apple Intelligence, a breakthrough personal intelligence system that puts powerful, private generative AI models at the core of iPhone, iPad, and Mac. We very much look forward to sharing these tools with our users, and we continue to invest significantly in the innovations that will enrich our customers’ lives, while leading with the values that drive our work.”\n“During the quarter, our record business performance generated EPS growth of 11 percent and nearly $29 billion in operating cash flow, allowing us to return over $32 billion to shareholders,” said Luca Maestri, Apple’s CFO. “We are also very pleased that our installed base of active devices reached a new all-time high in all geographic segments, thanks to very high levels of customer satisfaction and loyalty.”\nApple’s board of directors has declared a cash dividend of $0.25 per share of the Company’s common stock. The dividend is payable on August 15, 2024 to shareholders of record as of the close of business on August 12, 2024.\nApple will provide live streaming of its Q3 2024 financial results conference call beginning at 2:00 p.m. PT on August 1, 2024 at\napple.com/investor/earnings-call\n. The webcast will be available for replay for approximately two weeks thereafter.\nMedia\nConsolidated Financial Statements\nView PDF\nApple periodically provides information for investors on its corporate website,\napple.com\n, and its investor relations website,\ninvestor.apple.com\n. This includes press releases and other information about financial performance, reports filed or furnished with the SEC, information on corporate governance, and details related to its annual meeting of shareholders.\nThis press release contains forward-looking statements, within the meaning of the Private Securities Litigation Reform Act of 1995. These forward-looking statements include without limitation those about payment of the Company’s quarterly dividend and future business plans. These statements involve risks and uncertainties, and actual results may differ materially from any future results expressed or implied by the forward-looking statements. Risks and uncertainties include without limitation: effects of global and regional economic conditions, including as a result of government policies, war, terrorism, natural disasters, and public health issues; risks relating to the design, manufacture, introduction, and transition of products and services in highly competitive and rapidly changing markets, including from reliance on third parties for components, technology, manufacturing, applications, and content; risks relating to information technology system failures, network disruptions, and failure to protect, loss of, or unauthorized access to, or release of, data; and effects of unfavorable legal proceedings, government investigations, and complex and changing laws and regulations. More information on these risks and other potential factors that could affect the Company’s business, reputation, results of operations, financial condition, and stock price is included in the Company’s filings with the SEC, including in the “Risk Factors” and “Management’s Discussion and Analysis of Financial Condition and Results of Operations” sections of the Company’s most recently filed periodic reports on Form 10-K and Form 10-Q and subsequent filings. The Company assumes no obligation to update any forward-looking statements, which speak only as of the date they are made.\nAbout Apple\nApple revolutionized personal technology with the introduction of the Macintosh in 1984. Today, Apple leads the world in innovation with iPhone, iPad, Mac, AirPods, Apple Watch, and Apple Vision Pro. Apple’s six software platforms — iOS, iPadOS, macOS, watchOS, visionOS, and tvOS — provide seamless experiences across all Apple devices and empower people with breakthrough services including the App Store, Apple Music, Apple Pay, iCloud, and Apple TV+. Apple’s more than 150,000 employees are dedicated to making the best products on earth and to leaving the world better than we found it.\nPress Contact\nApple Media Helpline\nmedia.help@apple.com\nApple Media Helpline\nmedia.uk@apple.com\n© 2024 Apple Inc. All rights reserved. Apple and the Apple logo are trademarks of Apple. Other company and product names may be trademarks of their respective owners.",
+      "retrieved_at": "2026-11-24T10:04:06.114020+00:00",
+      "content_hash": "058e3e8c5b71f9419542a36f84e59633c10eba6a04660f9df823f2d567ec9bcf"
+    }
+  ],
+  "queries": [
+    {
+      "id": "real-aapl-dev-1",
+      "split": "dev",
+      "company": "AAPL",
+      "as_of": "2024-02-03",
+      "window_days": 7,
+      "focus": "Summarize reported revenue, operating performance and disclosed business risks; distinguish the reporting period from the release date.",
+      "source_ids": [
+        "real-aapl-2024-02-01"
+      ],
+      "primary_source_id": "real-aapl-2024-02-01",
+      "gold_facts": [],
+      "annotation_status": "needs_human_review",
+      "temporal_stress": false,
+      "annotation_candidates": [
+        {
+          "source_id": "real-aapl-2024-02-01",
+          "start": 173,
+          "end": 437,
+          "text": "Apple today announced financial results for its fiscal 2024 first quarter ended December 30, 2023. The Company posted quarterly revenue of $119.6 billion, up 2 percent year over year, and quarterly earnings per diluted share of $2.18, up 16 percent year over year.",
+          "status": "needs_human_review_not_gold"
+        },
+        {
+          "source_id": "real-aapl-2024-02-01",
+          "start": 438,
+          "end": 979,
+          "text": "“Today Apple is reporting revenue growth for the December quarter fueled by iPhone sales, and an all-time revenue record in Services,” said Tim Cook, Apple’s CEO. “We are pleased to announce that our installed base of active devices has now surpassed 2.2 billion, reaching an all-time high across all products and geographic segments. And as customers begin to experience the incredible Apple Vision Pro tomorrow, we are committed as ever to the pursuit of groundbreaking innovation — in line with our values and on behalf of our customers.”",
+          "status": "needs_human_review_not_gold"
+        }
+      ]
+    },
+    {
+      "id": "real-aapl-test-2",
+      "split": "test",
+      "company": "AAPL",
+      "as_of": "2024-05-04",
+      "window_days": 30,
+      "focus": "Explain the reported revenue movement and management outlook, retaining units and differentiating forecasts from realized results.",
+      "source_ids": [
+        "real-aapl-2024-05-02",
+        "real-aapl-2024-02-01",
+        "real-aapl-2024-08-01"
+      ],
+      "primary_source_id": "real-aapl-2024-05-02",
+      "gold_facts": [],
+      "annotation_status": "needs_human_review",
+      "temporal_stress": true,
+      "annotation_candidates": [
+        {
+          "source_id": "real-aapl-2024-05-02",
+          "start": 160,
+          "end": 393,
+          "text": "Apple today announced financial results for its fiscal 2024 second quarter ended March 30, 2024. The Company posted quarterly revenue of $90.8 billion, down 4 percent year over year, and quarterly earnings per diluted share of $1.53.",
+          "status": "needs_human_review_not_gold"
+        },
+        {
+          "source_id": "real-aapl-2024-05-02",
+          "start": 394,
+          "end": 972,
+          "text": "“Today Apple is reporting revenue of $90.8 billion for the March quarter, including an all-time revenue record in Services,” said Tim Cook, Apple’s CEO. “During the quarter, we were thrilled to launch Apple Vision Pro and to show the world the potential that spatial computing unlocks. We’re also looking forward to an exciting product announcement next week and an incredible Worldwide Developers Conference next month. As always, we are focused on providing the very best products and services for our customers, and doing so while living up to the core values that drive us.”",
+          "status": "needs_human_review_not_gold"
+        }
+      ]
+    },
+    {
+      "id": "real-aapl-test-3",
+      "split": "test",
+      "company": "AAPL",
+      "as_of": "2024-08-03",
+      "window_days": 7,
+      "focus": "Summarize key business-segment performance and one material announcement; distinguish quarterly from year-to-date figures.",
+      "source_ids": [
+        "real-aapl-2024-08-01",
+        "real-aapl-2024-05-02"
+      ],
+      "primary_source_id": "real-aapl-2024-08-01",
+      "gold_facts": [],
+      "annotation_status": "needs_human_review",
+      "temporal_stress": false,
+      "annotation_candidates": [
+        {
+          "source_id": "real-aapl-2024-08-01",
+          "start": 171,
+          "end": 430,
+          "text": "Apple today announced financial results for its fiscal 2024 third quarter ended June 29, 2024. The Company posted quarterly revenue of $85.8 billion, up 5 percent year over year, and quarterly earnings per diluted share of $1.40, up 11 percent year over year.",
+          "status": "needs_human_review_not_gold"
+        },
+        {
+          "source_id": "real-aapl-2024-08-01",
+          "start": 431,
+          "end": 1077,
+          "text": "“Today Apple is reporting a new June quarter revenue record of $85.8 billion, up 5 percent from a year ago,” said Tim Cook, Apple’s CEO. “During the quarter, we were excited to announce incredible updates to our software platforms at our Worldwide Developers Conference, including Apple Intelligence, a breakthrough personal intelligence system that puts powerful, private generative AI models at the core of iPhone, iPad, and Mac. We very much look forward to sharing these tools with our users, and we continue to invest significantly in the innovations that will enrich our customers’ lives, while leading with the values that drive our work.”",
+          "status": "needs_human_review_not_gold"
+        }
+      ]
+    }
+  ]
+}

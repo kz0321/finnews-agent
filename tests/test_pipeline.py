@@ -43,16 +43,43 @@ class ScriptedProvider:
 class FakeRetriever:
     encoder = type("Encoder", (), {"model_id": "test-only"})()
 
+    def __init__(self):
+        self.calls = []
+
     def retrieve(self, query, as_of, window_days, **kwargs):
+        self.calls.append(kwargs)
         return [chunk("c2", "s2")] if kwargs.get("exclude_ids") else [chunk()]
 
 
 @pytest.mark.asyncio
-async def test_baseline_is_explicitly_unverified():
+async def test_baseline_is_explicitly_unverified(monkeypatch):
+    monkeypatch.setenv("FINNEWS_TOKEN_COUNTER", "bytes")
     provider = ScriptedProvider([draft().model_dump(mode="json")])
-    record = await Pipeline(FakeRetriever(), provider).run(QUERY, "B0", "synthetic_demo")
+    retriever = FakeRetriever()
+    record = await Pipeline(retriever, provider).run(QUERY, "B0", "synthetic_demo")
     assert record.status == "unverified"
     assert [c["stage"] for c in record.calls] == ["draft"]
+    assert retriever.calls[0]["max_per_source"] == 8
+    assert retriever.calls[0]["token_budget"] == 8000
+    assert record.trace[0]["limits"]["per_source"] == 8
+
+
+@pytest.mark.asyncio
+async def test_broad_candidate_pool_keeps_source_diversity_cap():
+    query = QUERY.model_copy(update={"source_ids": ["s1", "s2", "s3"]})
+    retriever = FakeRetriever()
+    provider = ScriptedProvider([draft().model_dump(mode="json")])
+    record = await Pipeline(retriever, provider).run(query, "B0", "synthetic_demo")
+    assert record.status == "unverified"
+    assert retriever.calls[0]["max_per_source"] == 3
+
+
+@pytest.mark.asyncio
+async def test_cl100k_budget_remains_two_thousand_tokens(monkeypatch):
+    monkeypatch.setenv("FINNEWS_TOKEN_COUNTER", "cl100k")
+    provider = ScriptedProvider([draft().model_dump(mode="json")])
+    record = await Pipeline(FakeRetriever(), provider).run(QUERY, "B0", "synthetic_demo")
+    assert record.trace[0]["evidence_budget"] == 2000
 
 
 @pytest.mark.asyncio
@@ -82,6 +109,7 @@ async def test_recovery_and_revision_are_bounded():
     record = await Pipeline(FakeRetriever(), provider).run(QUERY)
     assert record.status == "completed", record.error
     assert [c["stage"] for c in record.calls] == ["draft", "verify", "revise", "recheck"]
+    assert set(record.initial_selected_ids).issubset(set(record.selected_ids))
     assert len(set(record.selected_ids)-set(record.initial_selected_ids)) <= 2
     assert sum(t["state"] == "recover" for t in record.trace) == 1
 

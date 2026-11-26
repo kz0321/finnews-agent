@@ -7,6 +7,7 @@ import os
 import time
 import uuid
 from datetime import date, timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import streamlit as st
@@ -59,6 +60,7 @@ button[kind="primary"] { border-radius:9px; font-weight:600; }
 @media(max-width:700px) { .block-container { padding-top:1rem; } .step-card { min-height:0; margin-bottom:.5rem; } }
 </style>
 """, unsafe_allow_html=True)
+st.html("<style>" + (Path(__file__).parent / ".streamlit" / "theme.css").read_text(encoding="utf-8") + "</style>")
 root = data_dir()
 if "workspace_id" not in st.session_state:
     st.session_state.workspace_id = uuid.uuid4().hex
