@@ -11,7 +11,14 @@ from datetime import timedelta
 from typing import Protocol
 
 from .models import Brief, Query, Revision, RunRecord, Verification
-from .retrieval import render_context
+from .retrieval import (
+    CL100K_CONTEXT_BUDGET,
+    DEFAULT_MAX_CHUNKS_PER_SOURCE,
+    EVIDENCE_CONTEXT_BUDGET,
+    MAX_EVIDENCE_CHUNKS,
+    SMALL_POOL_MAX_CHUNKS_PER_SOURCE,
+    render_context,
+)
 
 PROMPT_VERSION = "finnews-v1"
 
@@ -167,13 +174,22 @@ class Pipeline:
                 raise ValueError("Draft cites evidence outside selected context")
 
         try:
+            token_counter = os.getenv("FINNEWS_TOKEN_COUNTER", "bytes")
+            evidence_budget = CL100K_CONTEXT_BUDGET if token_counter == "cl100k" else EVIDENCE_CONTEXT_BUDGET
+            max_per_source = (
+                SMALL_POOL_MAX_CHUNKS_PER_SOURCE
+                if len(query.source_ids) <= 2 else DEFAULT_MAX_CHUNKS_PER_SOURCE
+            )
             trace("retrieve", prompt_version=PROMPT_VERSION,
-                  token_counter=os.getenv("FINNEWS_TOKEN_COUNTER", "bytes"), evidence_budget=2000,
-                  source_ids=query.source_ids, limits={"chunks": 8, "per_source": 3, "background": 2})
+                  token_counter=token_counter, evidence_budget=evidence_budget,
+                  source_ids=query.source_ids,
+                  limits={"chunks": MAX_EVIDENCE_CHUNKS, "per_source": max_per_source, "background": 2})
             question = f"{query.company} {query.focus}"
             retrieval_start = time.perf_counter()
             selected = self.retriever.retrieve(question, query.as_of, query.window_days,
-                                               mode="bm25" if variant == "B0" else "hybrid")
+                mode="bm25" if variant == "B0" else "hybrid",
+                limit=MAX_EVIDENCE_CHUNKS, token_budget=evidence_budget,
+                max_per_source=max_per_source)
             record.timings["initial_retrieval_seconds"] = round(time.perf_counter() - retrieval_start, 4)
             record.timings["vector_cache_hit"] = getattr(self.retriever, "cache_hit", False)
             record.initial_selected_ids = [c.id for c in selected]
@@ -209,10 +225,13 @@ class Pipeline:
             if verified.retrieval_queries and any(c.status == "insufficient_evidence" for c in record.checks):
                 trace("recover", query_count=len(verified.retrieval_queries))
                 new = self.retriever.retrieve(" ".join(verified.retrieval_queries), query.as_of,
-                    query.window_days, mode="hybrid", exclude_ids=record.initial_selected_ids, limit=2)
+                    query.window_days, mode="hybrid", exclude_ids=record.initial_selected_ids, limit=2,
+                    token_budget=evidence_budget, max_per_source=max_per_source)
                 from .retrieval import select_evidence
                 ranked = [c for c in selected if c.id in pinned] + new + [c for c in selected if c.id not in pinned]
-                candidate = select_evidence(ranked, query.as_of, query.window_days, pinned_ids=pinned)
+                candidate = select_evidence(ranked, query.as_of, query.window_days, pinned_ids=pinned,
+                    limit=MAX_EVIDENCE_CHUNKS, token_budget=evidence_budget,
+                    max_per_source=max_per_source)
                 if pinned.issubset({c.id for c in candidate}):
                     selected = candidate
                 record.selected_ids = [c.id for c in selected]

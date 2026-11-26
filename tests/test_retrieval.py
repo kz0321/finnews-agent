@@ -6,7 +6,7 @@ import pytest
 from finnews.models import Source
 from finnews.retrieval import (HashEncoder, RegexTokenizer, Retriever, build_chunks,
                               context_token_count, encoder_text, financial_tokens,
-                              render_context, select_evidence)
+                              render_context, select_evidence, _token_offsets)
 
 
 def source(sid="s1", text="Revenue increased to $10.5 billion in Q1 2025.", day=date(2025, 2, 10)):
@@ -37,6 +37,29 @@ def test_long_title_is_bounded_for_encoder_but_retained_as_metadata():
 
 def test_financial_tokenization_retains_amounts_and_percentages():
     assert financial_tokens("EPS $1,234.50, growth 10.2% and Q1 FY2025") == ["eps", "$1234.50", ",", "growth", "10.2%", "and", "q1", "fy2025"]
+
+
+def test_token_offsets_uses_fast_tokenizer_backend():
+    class Backend:
+        def __init__(self):
+            self.truncation = True
+
+        def no_truncation(self):
+            self.truncation = False
+
+        def encode(self, text, add_special_tokens=False):
+            assert not self.truncation
+            return type("Encoding", (), {"offsets": [(0, len(text))]})()
+
+    class FastTokenizer:
+        backend_tokenizer = Backend()
+
+        def __call__(self, *args, **kwargs):
+            raise AssertionError("Fast backend should provide offsets directly")
+
+    tokenizer = FastTokenizer()
+    assert _token_offsets(tokenizer, "short text") == [(0, 10)]
+    assert tokenizer.backend_tokenizer.truncation is True
 
 
 def test_cutoff_window_background_source_diversity_and_token_budget(monkeypatch):
@@ -71,8 +94,27 @@ def test_overlap_and_per_source_caps():
     chunks = build_chunks(source(text="Revenue grew. " * 500))
     selected = select_evidence(chunks, date(2025, 2, 10), 7, token_budget=100000)
     assert len(selected) == 3
+    expanded = select_evidence(chunks, date(2025, 2, 10), 7, token_budget=100000, max_per_source=8)
+    assert 3 < len(expanded) <= 8
     duplicate = chunks[0].model_copy(update={"id": "different-id"})
     assert len(select_evidence([chunks[0], duplicate], date(2025, 2, 10), 7, token_budget=10000)) == 1
+
+
+def test_vector_cache_is_reused_across_retriever_instances(tmp_path, monkeypatch):
+    chunks = build_chunks(source("memory-cache", "A unique memory cache sentinel passage."))
+    encoder = HashEncoder()
+    initial = Retriever(chunks, encoder, tmp_path)
+    initial._document_vectors()
+    assert initial.encoded_vectors == 1
+
+    def unexpected_disk_read(*args, **kwargs):
+        raise AssertionError("Expected the process vector cache to avoid disk I/O")
+
+    monkeypatch.setattr("finnews.retrieval.np.load", unexpected_disk_read)
+    replay = Retriever(chunks, encoder, tmp_path)
+    replay._document_vectors()
+    assert replay.cached_vectors == 1
+    assert replay.encoded_vectors == 0
 
 
 def test_retrieval_respects_pool_exclusions_and_cache(tmp_path):

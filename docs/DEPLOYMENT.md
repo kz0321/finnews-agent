@@ -2,7 +2,7 @@
 
 ## 环境与启动
 
-Python 3.12；建议 uv 和 `uv.lock`。真实模式需要首次下载 MiniLM，CPU 可运行，
+Python 3.12、3.13 或 3.14；建议 uv 和 `uv.lock`。真实模式需要首次下载 MiniLM，CPU 可运行，
 无需 GPU 或数据库服务。模型及完整依赖会占用数 GB 磁盘。
 
 ```bash

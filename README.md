@@ -11,7 +11,8 @@
 ## 功能
 
 - 五家公司：AAPL、MSFT、NVDA、AMZN、GOOGL；限定候选资料池与时间窗口。
-- BM25、MiniLM 语义检索和 RRF 融合；最多 8 个片段、每来源 3 个、背景 2 个。
+- BM25、MiniLM 语义检索和 RRF 融合；最多 8 个片段，通常每来源 3 个；
+  候选池不超过 2 个来源时允许单来源最多 8 个，以便窄池召回。背景最多 2 个。
 - SQLite 保存原文、日期、内容哈希、片段偏移、查询、状态转换和请求记录。
 - Pydantic 结构化结论；检查引用、引句、数字和日期，最多一次本地补充检索与修订。
 - Streamlit 证据面板、批量 CLI、盲评导出和人工评分统计。
@@ -22,7 +23,8 @@
 
 ## 快速开始
 
-需要 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
+需要 Python 3.12、3.13 或 3.14，以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
+CI 在这三个 Python 版本上运行测试。
 
 ```bash
 git clone https://github.com/kz0321/finnews-agent.git
