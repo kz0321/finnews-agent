@@ -59,6 +59,11 @@ class ProviderConfig:
 class ProviderError(RuntimeError):
     """Sanitized failure; provider response bodies may contain credentials."""
 
+    def __init__(self, message, *, code="PROVIDER_ERROR", retryable=False):
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+
 
 class _Sink:
     async def send_json(self, payload):
@@ -185,21 +190,29 @@ class HostedProvider:
         return cls(ProviderConfig.from_env())
 
     async def generate(self, stage: str, prompt: str, evidence_context: str = "") -> str:
+        # One stage deadline includes all network attempts and backoff.
+        async with asyncio.timeout(self.config.timeout):
+            return await self._generate(stage, prompt, evidence_context)
+
+    async def _generate(self, stage: str, prompt: str, evidence_context: str = "") -> str:
         if stage == "draft":
             if not evidence_context.strip():
                 raise ProviderError("Cannot draft without selected evidence")
             researcher = make_researcher(self.config, "Produce a FinNews financial research brief.",
                                         self.calls, factory=self.researcher_factory)
             try:
-                result = await asyncio.wait_for(
-                    researcher.write_report(ext_context=evidence_context, custom_prompt=prompt),
-                    timeout=self.config.timeout * 2 + 10,
-                )
+                result = await researcher.write_report(ext_context=evidence_context, custom_prompt=prompt)
                 if not isinstance(result, str) or not result.strip():
                     raise ProviderError("GPT Researcher returned empty report")
                 return result
             except Exception as exc:
-                raise ProviderError(f"Draft failed ({type(exc).__name__}); check endpoint and credentials") from None
+                status = getattr(exc, "status_code", None)
+                code = ("AUTH_ERROR" if status in {401, 403} else "RATE_LIMIT" if status == 429
+                        else "UPSTREAM_HTTP_ERROR" if isinstance(status, int) and status >= 500
+                        else "NETWORK_ERROR" if isinstance(exc, httpx.TransportError)
+                        else getattr(exc, "code", "DRAFT_ERROR"))
+                raise ProviderError(f"Draft failed ({type(exc).__name__}); check endpoint and credentials",
+                                    code=code, retryable=code in {"RATE_LIMIT", "UPSTREAM_HTTP_ERROR", "NETWORK_ERROR"}) from None
         return await self._completion(stage, prompt, evidence_context)
 
     async def _completion(self, stage, prompt, evidence_context):
@@ -216,6 +229,7 @@ class HostedProvider:
                        "output_tokens": None, "cost_usd": None, "cost_kind": "unknown", "error": None}
                 self.calls.append(row)
                 retryable = False
+                code, backoff = "BAD_RESPONSE", 0.25
                 try:
                     body = {"model": self.config.model, "messages": messages,
                             "max_tokens": self.config.max_tokens, "stream": False,
@@ -229,6 +243,12 @@ class HostedProvider:
                     )
                     if response.status_code >= 400:
                         retryable = response.status_code == 429 or response.status_code >= 500
+                        code = ("AUTH_ERROR" if response.status_code in {401, 403} else
+                                "RATE_LIMIT" if response.status_code == 429 else "UPSTREAM_HTTP_ERROR")
+                        try:
+                            backoff = min(5.0, max(0.25, float(response.headers.get("retry-after", ".25"))))
+                        except ValueError:
+                            pass
                         row["error"] = f"HTTP_{response.status_code}"
                         raise ProviderError(row["error"])
                     body = response.json()
@@ -239,6 +259,7 @@ class HostedProvider:
                     return content
                 except httpx.TransportError as exc:
                     retryable = True
+                    code = "NETWORK_ERROR"
                     row["error"] = type(exc).__name__
                 except asyncio.CancelledError:
                     row["error"] = "CancelledOrTimedOut"
@@ -248,6 +269,7 @@ class HostedProvider:
                 finally:
                     row["latency_seconds"] = time.perf_counter() - started
                 if attempt == 2 or not retryable:
-                    raise ProviderError(f"{stage} failed ({row['error']}); response body omitted") from None
-                await asyncio.sleep(0.25)
+                    raise ProviderError(f"{stage} failed ({row['error']}); response body omitted",
+                                        code=code, retryable=retryable) from None
+                await asyncio.sleep(backoff)
         raise ProviderError("Completion failed")

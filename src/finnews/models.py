@@ -25,6 +25,13 @@ class Source(Record):
     retrieved_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     content_hash: str = ""
 
+    @property
+    def snapshot_hash(self):
+        import json
+
+        identity = self.model_dump(mode="json", exclude={"retrieved_at", "id"})
+        return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
     @model_validator(mode="after")
     def hash_text(self):
         digest = hashlib.sha256(self.text.encode("utf-8")).hexdigest()
@@ -85,6 +92,7 @@ class FindingCheck(Record):
     evidence_ids: list[str] = Field(default_factory=list)
     quotation: str = ""
     reason: str = ""
+    original_spans: list[dict] = Field(default_factory=list)
 
 
 class Verification(Record):
@@ -112,3 +120,7 @@ class RunRecord(Record):
     calls: list[dict] = Field(default_factory=list)
     timings: dict = Field(default_factory=dict)
     error: str | None = None
+    error_code: str | None = None
+    error_stage: str | None = None
+    retryable: bool = False
+    source_snapshots: dict[str, str] = Field(default_factory=dict)
