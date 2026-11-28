@@ -3,8 +3,10 @@ import json
 import math
 import os
 import re
-from datetime import datetime, timezone
+from calendar import monthrange
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
@@ -69,22 +71,42 @@ async def discover_domains(company):
     return domains
 
 
+def monthly_closes(rows):
+    """Use the last available trading day in each exchange-local calendar month."""
+    months = {}
+    for row in sorted(rows, key=lambda item: item["date"]):
+        month = row["date"][:7]
+        months[month] = {"month": month, "date": row["date"], "close": row["close"]}
+    return list(months.values())
+
+
 async def market_history(symbol, transport=None):
+    now = datetime.now(timezone.utc)
+    year = now.year - 3
+    start = now.replace(year=year, day=min(now.day, monthrange(year, now.month)[1]),
+                        hour=0, minute=0, second=0, microsecond=0)
+    end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    params = {"period1": int(start.timestamp()), "period2": int(end.timestamp()), "interval": "1d"}
     async with httpx.AsyncClient(headers=HEADERS, timeout=20, transport=transport) as client:
         response = await client.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(symbol, safe='')}",
-                                    params={"range": "6mo", "interval": "1d"})
+                                    params=params)
         response.raise_for_status()
     result = response.json()["chart"]["result"][0]
     meta = result["meta"]
+    try:
+        exchange_timezone = ZoneInfo(meta.get("exchangeTimezoneName") or "UTC")
+    except ZoneInfoNotFoundError:
+        exchange_timezone = timezone.utc
     quotes = result["indicators"]["quote"][0]
     rows = []
-    for i, stamp in enumerate(result.get("timestamp", [])):
-        close = quotes.get("close", [])[i]
-        if close is None or not math.isfinite(close):
-            continue
-        rows.append({"date": datetime.fromtimestamp(stamp, timezone.utc).isoformat(),
-                     "close": close, "volume": quotes.get("volume", [None] * (i+1))[i]})
+    volumes = quotes.get("volume") or []
+    for index, (stamp, close) in enumerate(zip(result.get("timestamp") or [], quotes.get("close") or [])):
+        if close is not None and math.isfinite(close):
+            day = datetime.fromtimestamp(stamp, exchange_timezone).date().isoformat()
+            volume = volumes[index] if index < len(volumes) else None
+            rows.append({"date": day, "close": close, "volume": volume})
     return {"symbol": symbol, "currency": meta.get("currency", ""),
             "price": meta.get("regularMarketPrice"), "exchange": meta.get("exchangeName", ""),
             "as_of": datetime.fromtimestamp(meta["regularMarketTime"], timezone.utc).isoformat(),
-            "rows": rows, "source": f"https://finance.yahoo.com/quote/{quote(symbol, safe='')}/"}
+            "rows": rows, "monthly": monthly_closes(rows),
+            "source": f"https://finance.yahoo.com/quote/{quote(symbol, safe='')}/"}

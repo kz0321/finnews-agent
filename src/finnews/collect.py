@@ -36,6 +36,7 @@ OFFICIAL_DOMAINS = {
     "AMZN": ("aboutamazon.com", "amazon.com"),
     "GOOGL": ("abc.xyz", "blog.google", "google.com"),
     "TSLA": ("tesla.com",),
+    **dict.fromkeys(("TM", "7203.T", "TOYOF"), ("global.toyota", "toyota.com")),
 }
 REGULATOR_DOMAINS = ("sec.gov", "hkexnews.hk")
 TRANSCRIPT_DOMAINS = ("seekingalpha.com",)
@@ -49,7 +50,7 @@ PEER_DOMAINS = {
     "GOOGL": ("microsoft.com", "meta.com", "amazon.com"),
     "TSLA": ("ford.com", "gm.com", "bydglobal.com"),
 }
-SEC_CIKS = {"AAPL": "320193", "MSFT": "789019", "NVDA": "1045810",
+SEC_CIKS = {**dict.fromkeys(("TM", "7203.T", "TOYOF"), "1094517"), "AAPL": "320193", "MSFT": "789019", "NVDA": "1045810",
             "AMZN": "1018724", "GOOGL": "1652044", "TSLA": "1318605"}
 
 SEARCH_TOPICS = (
@@ -416,6 +417,70 @@ async def _tavily_search(client, api_key, search_query, domains, start, end):
     response.raise_for_status()
     data = response.json()
     return data.get("results", []), data.get("usage", {})
+
+
+async def find_official_financial_reports(company, as_of):
+    """Locate dated issuer filings for the selected company while looking up its market data."""
+    from .market import discover_domains
+
+    api_key = os.getenv("TAVILY_API_KEY")
+    if not api_key:
+        return []
+    catalogs = {"global.toyota": "https://global.toyota/en/ir/financial-results/"}
+    catalog_docs = []
+    try:
+        async with asyncio.timeout(24):
+            domains = await discover_domains(company)
+            if not domains:
+                return []
+            headers = {"Authorization": f"Bearer {api_key}"}
+            topics = ("annual report full-year results", "interim quarterly financial results",
+                      f"latest financial summary interim and quarter {as_of.year}")
+            async with httpx.AsyncClient(timeout=10) as client:
+                index_urls = [catalogs[domain] for domain in domains if domain in catalogs]
+                searches = [client.post("https://api.tavily.com/search", headers=headers, json={
+                    "query": f'{company["name"]} {topic} official investor relations',
+                    "include_raw_content": False, "include_answer": False, "include_domains": list(domains),
+                    "max_results": 6, "include_published_date": True, "end_date": str(as_of),
+                    "start_date": str(as_of - timedelta(days=1096)),
+                }) for topic in topics]
+                responses = await asyncio.gather(*searches, *(client.get(url) for url in index_urls),
+                                                 return_exceptions=True)
+                replies, indexes = responses[:len(topics)], responses[len(topics):]
+                for index in indexes:
+                    if not isinstance(index, httpx.Response) or not index.is_success:
+                        continue
+                    for anchor in BeautifulSoup(index.text, "html.parser").find_all("a", href=True):
+                        title = anchor.get_text(" ", strip=True)
+                        url = urljoin(str(index.url), str(anchor["href"]))
+                        if "financial summary" in title.casefold() and allowed_url(url, domains):
+                            catalog_docs.append({"url": url, "title": title, "filed": None})
+    except (ValueError, TypeError, KeyError, ProviderError, httpx.HTTPError, TimeoutError):
+        return []
+    reports = {}
+    keywords = re.compile(r"annual.report|quarter|interim|semi.annual|financial.(?:results|report|statements)|earnings"
+                          r"|财务报告|財務報告|年度报告|年度報告|季报|季報|决算|決算", re.I)
+    for reply in replies:
+        if isinstance(reply, BaseException) or not reply.is_success:
+            continue
+        try:
+            candidates = reply.json().get("results", [])
+        except (ValueError, AttributeError):
+            continue
+        for row in candidates:
+            if not isinstance(row, dict):
+                continue
+            url, title = str(row.get("url") or ""), str(row.get("title") or "")
+            if not title or not allowed_url(url, domains) or not keywords.search(title + " " + url):
+                continue
+            published = _parse_date(row.get("published_date"))
+            if _clearly_future_title(title, url, as_of) or (published and not as_of - timedelta(days=1096) <= published <= as_of):
+                continue
+            url = canonical_url(url)
+            reports.setdefault(url, {"title": title, "url": url, "filed": str(published) if published else None})
+    return list({row["url"]: row for row in [
+        *catalog_docs, *sorted(reports.values(), key=lambda row: row["filed"] or "", reverse=True)
+    ]}.values())[:14]
 
 
 async def _tavily_extract(client, api_key, urls, focus):

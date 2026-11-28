@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import math
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 
 from .financials import TAGS, _day, fetch_financials
 
@@ -87,14 +87,42 @@ def comparison_periods(payload, annual):
     return sorted(periods.values(), key=lambda row: row["end"])
 
 
-async def fetch_comparison(symbol, as_of, *, cache_dir=None, transport=None):
+async def fetch_comparison(symbol, as_of, *, cache_dir=None, transport=None, company_name=None,
+                           include_official_reports=True):
     tickers = (symbol, *PEERS.get(symbol, ()))
     company, *peers = await asyncio.gather(*(fetch_financials(
         ticker, as_of, cache_dir=cache_dir, transport=transport,
-        include_comparison_periods=len(tickers) > 1) for ticker in tickers))
+        include_comparison_periods=len(tickers) > 1, include_disclosures=ticker == symbol,
+        company_name=company_name if ticker == symbol else None) for ticker in tickers))
     if peers:
         company["peer_comparison"] = build_peer_comparison(company, peers)
     company.pop("comparison_periods", None)
+    cutoff = _day(as_of)
+    if include_official_reports and company_name and cutoff and not any(
+        row["months"] < 12 and (cutoff - _day(row["filed"])).days <= 185 for row in company.get("disclosures", [])
+    ):
+        from .collect import find_official_financial_reports
+        from .financial_pdf import read_financial_summaries
+        reports = await find_official_financial_reports({"symbol": symbol, "name": company_name}, cutoff)
+        if reports:
+            try:
+                async with asyncio.timeout(15):
+                    additional = await read_financial_summaries(reports, cutoff)
+            except TimeoutError:
+                additional = []
+            disclosures = company.setdefault("disclosures", [])
+            saved = {(row["start"], row["end"], row["currency"]) for row in disclosures}
+            for row in additional:
+                key = (row["start"], row["end"], row["currency"])
+                currency = company.get("currency")
+                if (not currency or row["currency"] == currency) and key not in saved:
+                    disclosures.append(row)
+                    saved.add(key)
+            available = {row["url"]: row["filed"] for row in additional}
+            company["official_reports"] = sorted([
+                {**report, "filed": available.get(report["url"], report["filed"])}
+                for report in reports if report["url"] in available or report["filed"] or cutoff >= date.today()
+            ], key=lambda row: row["filed"] or "", reverse=True)
     return company
 
 

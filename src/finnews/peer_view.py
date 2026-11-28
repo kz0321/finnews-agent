@@ -31,7 +31,8 @@ def company_dashboard_data(data):
 
 def _supported_filing(url):
     parsed = urlsplit(url)
-    paths = {"www.sec.gov": "/Archives/edgar/data/", "static.www.tencent.com": "/uploads/"}
+    paths = {"www.sec.gov": "/Archives/edgar/data/", "static.www.tencent.com": "/uploads/",
+             "www1.hkexnews.hk": "/listedco/listconews/sehk/", "www.hkexnews.hk": "/listedco/listconews/sehk/"}
     prefix = paths.get(parsed.netloc)
     return prefix and parsed.scheme == "https" and parsed.path.startswith(prefix)
 

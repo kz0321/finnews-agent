@@ -2,7 +2,7 @@ from datetime import date
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
-from finnews import market
+from finnews import market, peers
 
 
 def test_streamlit_demo_renders_and_generates(tmp_path, monkeypatch):
@@ -54,7 +54,15 @@ def test_tencent_selection_shows_own_financials_with_a_stale_report(tmp_path, mo
         return {"symbol": symbol, "price": None, "rows": [], "source": "https://example.com",
                 "currency": "HKD", "as_of": "2026-11-27", "exchange": "Hong Kong"}
 
+    original = peers.fetch_comparison
+
+    async def fetch_comparison(symbol, as_of, **kwargs):
+        if symbol == "AAPL":
+            return {"rows": [], "disclosures": []}
+        return await original(symbol, as_of, **kwargs)
+
     monkeypatch.setattr(market, "market_history", market_history)
+    monkeypatch.setattr(peers, "fetch_comparison", fetch_comparison)
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
     app.radio(key="research_mode").set_value("离线演示").run()
     app.button[0].click().run()

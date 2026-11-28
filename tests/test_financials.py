@@ -6,7 +6,8 @@ import httpx
 from streamlit.testing.v1 import AppTest
 
 from finnews.dashboard import timeline_html
-from finnews.financials import fetch_financials, financial_markdown, normalize_facts
+from finnews.financial_pdf import parse_financial_summary
+from finnews.financials import fetch_financials, financial_markdown, normalize_disclosures, normalize_facts
 from finnews.peers import comparison_periods
 
 
@@ -131,7 +132,7 @@ async def test_tencent_uses_own_cny_filings_and_respects_cutoff():
     assert result["symbol"] == "0700.HK" and result["currency"] == "CNY"
     assert [row["end"] for row in result["rows"]] == ["2023-12-31", "2024-12-31", "2025-12-31"]
     assert result["rows"][-1]["operating_cash_flow"] == 303_052_000_000
-    assert "tencent.com/uploads" in result["rows"][-1]["url"]
+    assert "hkexnews.hk/listedco" in result["rows"][-1]["url"]
     earlier = await fetch_financials("TCEHY", "2026-04-08")
     assert earlier["symbol"] == "TCEHY" and earlier["rows"][-1]["end"] == "2024-12-31"
 
@@ -171,3 +172,68 @@ def test_financial_dashboard_renders_true_comparisons_and_empty_selection():
     app.multiselect[0].set_value([]).run()
     assert not app.exception
     assert len(app.metric) == 0
+
+
+
+async def test_tencent_recent_disclosures_separate_quarter_and_cumulative_cash_flow():
+    inclusive = await fetch_financials("0700.HK", date(2026, 11, 18))
+    prior = await fetch_financials("0700.HK", date(2026, 11, 17))
+    assert all(item["filed"] < "2026-11-18" for item in prior["disclosures"])
+    quarter, cumulative = [item for item in inclusive["disclosures"] if item["filed"] == "2026-11-18"]
+    assert (quarter["months"], quarter["start"], quarter["revenue"]) == (3, "2026-07-01", 207_336_000_000)
+    assert "operating_cash_flow" not in quarter
+    assert (cumulative["months"], cumulative["operating_cash_flow"]) == (9, 156_713_000_000)
+    assert quarter["url"] == cumulative["url"]
+
+
+async def test_overseas_listing_uses_uniquely_matched_issuer_and_keeps_market_symbol():
+    directory = {"0": {"ticker": "EX", "title": "EXAMPLE MOTOR CORP/", "cik_str": 1},
+                 "1": {"ticker": "OTHER", "title": "EXAMPLE INDUSTRIES CORP", "cik_str": 2}}
+
+    def route(request):
+        if request.url.path.endswith("company_tickers.json"):
+            return httpx.Response(200, json=directory)
+        assert request.url.path.endswith("CIK0000000001.json")
+        return httpx.Response(200, json=payload())
+
+    transport = httpx.MockTransport(route)
+    result = await fetch_financials("1234.T", date(2025, 3, 1), company_name="Example Motor Corporation",
+                                    transport=transport)
+    assert result["symbol"] == "1234.T" and result["rows"]
+    directory["2"] = {"ticker": "EX2", "title": "EXAMPLE MOTOR CORPORATION", "cik_str": 3}
+    ambiguous = await fetch_financials("1234.T", date(2025, 3, 1), company_name="Example Motor Corporation",
+                                       transport=transport)
+    assert ambiguous["rows"] == []
+
+
+def test_disclosures_keep_reported_quarter_and_ytd_as_distinct_periods():
+    company = payload()
+    items = company["facts"]["us-gaap"]["NetCashProvidedByUsedInOperatingActivities"]["units"]["USD"]
+    for start, value in [("2025-01-01", 11_000_000), ("2025-04-01", 6_000_000), ("2024-01-01", 9_000_000)]:
+        items.append({"start": start, "end": start[:4] + "-06-30", "val": value,
+                      "accn": "0000000001-25-000003", "filed": "2025-07-26", "form": "10-Q"})
+    items.append({**items[-2], "filed": "2025-09-15", "val": 99_000_000})
+    rows = normalize_disclosures(company, date(2025, 10, 1))
+    intervals = [(r["filed"], r["months"], r["operating_cash_flow"]) for r in rows if r["months"] != 12]
+    assert intervals == [("2025-07-26", 6, 11_000_000), ("2025-07-26", 3, 6_000_000)]
+
+
+def test_ifrs_pdf_summary_uses_own_period_and_cash_flow_column():
+    cover = "IFRS Accounting Standards\n(April 1, 2026 through September 30, 2026)"
+    income = """November 5, 2026
+(1) Consolidated financial results
+Sales revenues  Operating income  Income before  Net income
+Million yen  %  Million yen  %  Million yen  %  Million yen
+FY2027 first half  26,962  9.5  2,191  9.2  2,954  19.2  2,305
+"""
+    cash = """Unaudited Condensed Consolidated Statement of Cash Flows
+Yen in millions
+September 30, 2025                      September 30, 2026
+Net cash provided by (used in) operating activities  2,944  1,603
+"""
+    pages = [cover, income, "", cash]
+    row = parse_financial_summary(pages, date(2026, 11, 5), "https://example.test/report.pdf")
+    assert row["months"] == 6 and row["end"] == "2026-09-30"
+    assert row["revenue"] == 26_962_000_000 and row["net_income"] == 2_305_000_000
+    assert row["operating_cash_flow"] == 1_603_000_000
+    assert parse_financial_summary(pages, date(2026, 11, 4), row["url"]) is None

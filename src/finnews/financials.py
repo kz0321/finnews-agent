@@ -46,11 +46,12 @@ def _day(value):
         return None
 
 
-def normalize_facts(payload, symbol, as_of, *, max_years=5):
-    """Select annual facts published by as_of; do not infer quarters from YTD."""
-    cutoff = _day(as_of)
-    if cutoff is None:
-        raise ValueError("Invalid financial cutoff")
+ANNUAL_FORMS = {"10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"}
+INTERIM_FORMS = {"10-Q", "10-Q/A", "6-K", "6-K/A"}
+PERIOD_LENGTHS = {3: (75, 110), 6: (160, 205), 9: (250, 295), 12: (350, 380)}
+
+
+def _filing_rows(payload, cutoff, *, include_interim=False):
     groups = {}
     for taxonomy, definitions in TAGS.items():
         for metric, tags in definitions.items():
@@ -62,21 +63,28 @@ def normalize_facts(payload, symbol, as_of, *, max_years=5):
                         start, end, filed = (_day(item.get(k)) for k in ("start", "end", "filed"))
                         value, accession = item.get("val"), item.get("accn", "")
                         if (not start or not end or not filed or filed > cutoff or end > filed
-                                or not 350 <= (end - start).days <= 380
-                                or item.get("form") not in {"10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"}
                                 or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession)
                                 or isinstance(value, bool) or not isinstance(value, (float, int))
                                 or not math.isfinite(value) or (metric == "capex" and value < 0)):
                             continue
-                        key = (str(start), str(end), currency, accession, str(filed), taxonomy)
+                        form = item.get("form")
+                        duration = (end - start).days
+                        months = next((months for months, (low, high) in PERIOD_LENGTHS.items()
+                                       if low <= duration <= high), None)
+                        if not (months == 12 and form in ANNUAL_FORMS
+                                or include_interim and months in (3, 6, 9) and form in INTERIM_FORMS):
+                            continue
+                        if include_interim and (cutoff.year * 12 + cutoff.month - filed.year * 12 - filed.month >= 36
+                                                or (filed - end).days > 185):
+                            continue
+                        key = (str(start), str(end), currency, accession, str(filed), taxonomy, months, form)
                         candidates = groups.setdefault(key, {}).setdefault(metric, [])
                         candidates.append((priority, value, tag))
-    periods = {}
     cik = str(int(payload["cik"]))
     for key, metrics in groups.items():
-        start, end, currency, accession, filed, taxonomy = key
+        start, end, currency, accession, filed, taxonomy, months, form = key
         row = {"start": start, "end": end, "currency": currency, "filed": filed,
-               "accession": accession, "basis": taxonomy, "facts": {},
+               "accession": accession, "basis": taxonomy, "facts": {}, "months": months, "form": form,
                "url": f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{accession}-index.html"}
         for metric, candidates in metrics.items():
             rank = min(x[0] for x in candidates)
@@ -87,6 +95,17 @@ def normalize_facts(payload, symbol, as_of, *, max_years=5):
             row["facts"][metric] = {"tag": best[0][2], "value": best[0][1]}
         if not any(k in row for k in ("revenue", "net_income", "operating_cash_flow")):
             continue
+        yield row
+
+
+def normalize_facts(payload, symbol, as_of, *, max_years=5):
+    """Select annual facts published by as_of; do not infer quarters from YTD."""
+    cutoff = _day(as_of)
+    if cutoff is None:
+        raise ValueError("Invalid financial cutoff")
+    periods = {}
+    for row in _filing_rows(payload, cutoff):
+        end, currency, taxonomy, filed = (row[key] for key in ("end", "currency", "basis", "filed"))
         period_key = (end, currency, taxonomy)
         previous = periods.get(period_key)
         if previous is None or (filed, len(row["facts"])) > (previous["filed"], len(previous["facts"])):
@@ -122,7 +141,51 @@ def normalize_facts(payload, symbol, as_of, *, max_years=5):
             "message": "" if rows else "截止日内没有可对齐的标准年度财务数据。"}
 
 
-async def fetch_financials(symbol, as_of, *, cache_dir=None, transport=None, include_comparison_periods=False):
+def normalize_disclosures(payload, as_of, *, currency=None, basis=None):
+    """Keep the first substantive release per actual reporting window."""
+    cutoff = _day(as_of)
+    if cutoff is None:
+        raise ValueError("Invalid financial cutoff")
+    candidates = sorted(_filing_rows(payload, cutoff, include_interim=True),
+                        key=lambda item: (item["filed"], -len(item["facts"]), item["accession"]))
+    if not candidates:
+        return []
+    anchor = max(candidates, key=lambda item: (item["end"], "revenue" in item, len(item["facts"])))
+    currency, basis = currency or anchor["currency"], basis or anchor["basis"]
+    by_period = {}
+    for row in candidates:
+        if row["currency"] != currency or row["basis"] != basis:
+            continue
+        key = (row["start"], row["end"], row["currency"], row["basis"])
+        by_period.setdefault(key, row)
+    return list(by_period.values())
+
+
+def _issuer_name(value):
+    parts = re.findall(r"[a-z0-9]+", value.casefold())
+    while parts and parts[-1] in {"inc", "corporation", "corp", "co", "company", "limited", "ltd",
+                                  "plc", "adr", "ads", "sa", "ag", "nv", "se"}:
+        parts.pop()
+    return " ".join(parts)
+
+
+def _directory_match(directory, symbol, company_name):
+    listings = directory.values()
+    direct = next((row for row in listings if row.get("ticker", "").upper()
+                   == symbol.upper().replace(".", "-")), None)
+    if direct or not company_name:
+        return direct
+    issuer = _issuer_name(company_name)
+    if not issuer:
+        return None
+    same_entity = {row["cik_str"]: row for row in listings if _issuer_name(row.get("title", "")) == issuer}
+    if len(same_entity) == 1:
+        return next(iter(same_entity.values()))
+    return None
+
+
+async def fetch_financials(symbol, as_of, *, cache_dir=None, transport=None, include_comparison_periods=False,
+                           include_disclosures=True, company_name=None):
     """Fetch statements for the selected issuer and preserve the reporting cutoff."""
     if symbol.upper() in TENCENT_SYMBOLS:
         return tencent_financials(symbol, as_of)
@@ -152,14 +215,16 @@ async def fetch_financials(symbol, as_of, *, cache_dir=None, transport=None, inc
     try:
         async with httpx.AsyncClient(headers=headers, timeout=25, transport=transport) as client:
             directory = await read_json(client, "https://www.sec.gov/files/company_tickers.json", "tickers.json")
-            match = next((r for r in directory.values() if r.get("ticker", "").upper()
-                          == symbol.upper().replace(".", "-")), None)
+            match = _directory_match(directory, symbol, company_name)
             if not match:
                 return {**unavailable, "message": "该代码目前没有可用的年度财务来源，仍可使用行情和原文研究。"}
             cik = int(match["cik_str"])
             payload = await read_json(client, f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json",
                                       f"{cik}.json")
             result = normalize_facts(payload, symbol, as_of, max_years=6 if include_comparison_periods else 5)
+            if include_disclosures:
+                result["disclosures"] = normalize_disclosures(
+                    payload, as_of, currency=result["currency"], basis=result["basis"])
             if include_comparison_periods:
                 from .peers import comparison_periods
                 result["comparison_periods"] = comparison_periods(payload, result)

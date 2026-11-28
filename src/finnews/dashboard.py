@@ -10,6 +10,7 @@ import streamlit as st
 from streamlit.components.v1 import html as embed_html
 
 from .financials import LABELS, financial_observations
+from .market import monthly_closes
 from .peer_view import company_dashboard_data, peer_dashboard_html
 from .workspace import render_timeline
 
@@ -24,18 +25,32 @@ def render_market(data):
                 f"{data['price']:,.2f}" if data.get("price") is not None else "暂无")
     left.caption(f"交易所：{data['exchange']}\n\n行情时间：{data['as_of']}")
     left.markdown(f"[Yahoo Finance 来源]({data['source']})")
-    left.caption("第三方行情可能延迟；曲线为日收盘价，未作复权处理。与报告截止日独立。")
-    if data["rows"]:
-        frame = pd.DataFrame(data["rows"])
-        chart = alt.Chart(frame).mark_area(line={"color": "#2dd4bf"}, color="#0f766e", opacity=.25).encode(
-            x=alt.X("date:T", title="交易日期"),
-            y=alt.Y("close:Q", title=f"收盘价（{data['currency']}）", scale=alt.Scale(zero=False)),
-            tooltip=[alt.Tooltip("date:T", title="日期"), alt.Tooltip("close:Q", format=",.2f"), "volume:Q"]
-        ).properties(height=260).interactive()
-        right.altair_chart(chart, width="stretch")
-        with st.expander("成交量与行情数据下载"):
-            st.bar_chart(frame.set_index("date")["volume"])
-            st.download_button("下载行情 CSV", frame.to_csv(index=False), f"{data['symbol']}-prices.csv")
+    left.caption("行情独立于研究截止日。价格为行情源的收盘价，第三方行情可能延迟。")
+    if not data["rows"]:
+        return
+    with right:
+        frequency = st.radio("收盘价周期", ["按月", "按日"], horizontal=True, key=f"market-frequency-{data['symbol']}")
+        daily = pd.DataFrame(data["rows"])
+        monthly = pd.DataFrame(data.get("monthly") or monthly_closes(data["rows"]))
+        frame = monthly if frequency == "按月" else daily
+        label = "月末收盘价" if frequency == "按月" else "日收盘价"
+        x_title = "交易月份" if frequency == "按月" else "交易日"
+        st.caption(f"近三年 · {daily['date'].min()[:10]} 至 {daily['date'].max()[:10]} · "
+                   f"{len(monthly)} 个月份、{len(daily)} 个交易日")
+        chart = alt.Chart(frame).mark_line(color="#2dd4bf", point=frequency == "按月").encode(
+            x=alt.X("date:T", title=x_title, axis=alt.Axis(format="%Y-%m")),
+            y=alt.Y("close:Q", title=f"{label}（{data['currency']}）", scale=alt.Scale(zero=False)),
+            tooltip=[alt.Tooltip("date:T", title="收盘交易日", format="%Y-%m-%d"),
+                     alt.Tooltip("close:Q", title=label, format=",.2f")]
+        ).properties(height=265).interactive(bind_y=False)
+        st.altair_chart(chart, width="stretch")
+        if frequency == "按月":
+            st.caption("每月取最后一个已返回的交易日。当月尚未结束时，显示截至最近交易日的价格。")
+    with st.expander("查看行情数据与下载"):
+        st.dataframe(frame.iloc[::-1], hide_index=True, width="stretch",
+                     column_config={"date": "收盘交易日", "month": "月份", "close": label, "volume": "成交量"})
+        st.download_button("下载月度行情 CSV", monthly.to_csv(index=False), f"{data['symbol']}-monthly-prices.csv")
+        st.download_button("下载日度行情 CSV", daily.to_csv(index=False), f"{data['symbol']}-daily-prices.csv")
 
 
 def numeric_evidence(record, chunks):
@@ -95,6 +110,73 @@ def render_research_views(record, sources, chunks):
 
 
 def render_financial_panel(data):
+    if not data.get("disclosures") and not data.get("official_reports"):
+        _render_annual_panel(data)
+        return
+    monthly, annual = st.tabs(["按月看财报", "年度及同行对比"])
+    with monthly:
+        if data.get("disclosures"):
+            render_monthly_disclosures(data)
+        if reports := data.get("official_reports"):
+            st.markdown("#### 官方财报与业绩披露")
+            st.caption("下列为官方原文入口。搜索索引提供的日期仅用于导航，实际发布日期以原件为准。")
+            st.dataframe([{"披露月份": row["filed"][:7] if row["filed"] else "日期待核实",
+                           "文件": row["title"], "财报原文": row["url"]} for row in reports],
+                         hide_index=True, column_config={"财报原文": st.column_config.LinkColumn(
+                             "财报原文", display_text="打开原文")}, width="stretch")
+        if not data.get("disclosures"):
+            st.info("可从上面的原文查看详细数据。当前还没有可绘图的结构化金额。")
+    with annual:
+        _render_annual_panel(data)
+
+
+def render_monthly_disclosures(data):
+    st.subheader(f"{data['entity']} · 财报披露月份")
+    st.caption("月份按原始财报的发布日期排列。金额对应原表的三个月、半年、九个月或全年。"
+               "没有披露的月份不补数，累计数与单季数分开标示。")
+    releases = sorted(data["disclosures"], key=lambda row: (row["filed"], row["months"]), reverse=True)
+    period_names = {3: "单季 · 3 个月", 6: "累计 · 6 个月", 9: "累计 · 9 个月", 12: "完整财年"}
+    newest_annual = next((row for row in releases if row["months"] == 12), None)
+    if newest_annual:
+        st.link_button(f"打开 {newest_annual['end'][:4]} 年度财报原文", newest_annual["url"])
+    controls = st.columns(3)
+    periods = list(dict.fromkeys(period_names[row["months"]] for row in releases))
+    chosen_year = controls[0].selectbox("披露年份", ["全部年份", *sorted({r["filed"][:4] for r in releases}, reverse=True)])
+    chosen_periods = controls[1].multiselect("报告期", periods, default=periods)
+    metric_keys = [key for key in ("revenue", "net_income", "operating_cash_flow", "operating_profit", "gross_profit")
+                   if any(key in row for row in releases)]
+    labels = {**LABELS, "gross_profit": "毛利"}
+    metric = controls[2].selectbox("图表指标", metric_keys, format_func=labels.__getitem__)
+    relevant = [row for row in releases if (chosen_year == "全部年份" or row["filed"].startswith(chosen_year))
+                and period_names[row["months"]] in chosen_periods]
+    if not relevant:
+        st.info("当前筛选范围内没有已收录的财报。")
+        return
+    table = pd.DataFrame([{"披露月份": row["filed"][:7], "披露日": row["filed"],
+                          "报告期": period_names[row["months"]], "起始日": row["start"], "截至日": row["end"],
+                          "币种": row["currency"], **{name: row[key] / 1e6 if key in row else None
+                                                      for key, name in labels.items()},
+                          "财报原文": row["url"]} for row in relevant])
+    chart_rows = table.dropna(subset=[labels[metric]])
+    if not chart_rows.empty:
+        chart = alt.Chart(chart_rows).mark_circle(size=95).encode(
+            x=alt.X("披露日:T", title="披露月份", axis=alt.Axis(format="%Y-%m")),
+            y=alt.Y(f"{labels[metric]}:Q", title=f"{labels[metric]} · 百万", scale=alt.Scale(zero=False)),
+            color=alt.Color("报告期:N", title="报告期"),
+            tooltip=["披露月份:N", "披露日:N", "报告期:N", "起始日:N", "截至日:N", "币种:N",
+                     alt.Tooltip(f"{labels[metric]}:Q", format=",.1f")]
+        ).properties(height=255).interactive(bind_y=False)
+        st.altair_chart(chart, width="stretch")
+    else:
+        st.info("所选财报未对该指标披露可对齐的金额。")
+    st.dataframe(table, hide_index=True, width="stretch", column_config={
+        "财报原文": st.column_config.LinkColumn("财报原文", display_text="打开原文"),
+    })
+    st.download_button("下载按月整理的财报 CSV", table.to_csv(index=False).encode("utf-8-sig"),
+                       f"{data['symbol']}-financial-disclosures.csv", "text/csv")
+
+
+def _render_annual_panel(data):
     peers = data.get("peer_comparison")
     comparison = peers if peers and peers.get("rows") else company_dashboard_data(data)
     if comparison:

@@ -14,7 +14,6 @@ import streamlit as st
 from finnews.models import Query
 from finnews.market import search_companies, discover_domains, market_history
 from finnews.dashboard import render_financial_panel, render_market, render_research_views
-from finnews.hk_financials import TENCENT_SYMBOLS
 from finnews.peers import fetch_comparison
 from finnews.pipeline import render_brief, report_findings
 from finnews.workspace import focus_reference, render_reader, render_followups, render_agent_run
@@ -73,8 +72,8 @@ def cached_domains(company):
 
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def cached_financials(symbol, cutoff):
-    return asyncio.run(fetch_comparison(symbol, cutoff, cache_dir=root))
+def cached_financials(symbol, cutoff, company_name=None):
+    return asyncio.run(fetch_comparison(symbol, cutoff, cache_dir=root, company_name=company_name))
 
 
 def parse_domains(value: str) -> tuple[str, ...]:
@@ -116,15 +115,19 @@ def render_result(result, storage_root, *, archived=False):
         st.caption(f"草稿 {record.timings['draft_findings']} 条，最终 {findings} 条通过核验。")
         if findings == 0:
             st.warning("本次任务已结束，目前没有足够证据支持正文结论。")
-    if record.dataset_kind == "real" and not record.financials.get("rows"):
-        if st.button("补充 / 重试年度财务数据", key=f"financial-refresh-{record.id}"):
+    if record.dataset_kind == "real" and not record.financials.get("disclosures"):
+        if st.button("补充按月整理的财报", key=f"financial-refresh-{record.id}"):
             cached_financials.clear()
             with st.spinner("正在匹配披露主体并按报告期整理财报…"):
-                record.financials = cached_financials(record.query.company, record.query.as_of)
-            target = Path(output)
-            (target / "run.json").write_text(record.model_dump_json(indent=2), encoding="utf-8")
-            (target / "brief.md").write_text(render_brief(record, chunks), encoding="utf-8")
-            EvidenceStore(storage_root / "evidence.sqlite").save_run(record.model_dump(mode="json"))
+                updated = cached_financials(record.query.company, record.query.as_of, record.financials.get("entity"))
+            if updated.get("rows") or updated.get("disclosures") or updated.get("official_reports"):
+                record.financials = updated
+                target = Path(output)
+                (target / "run.json").write_text(record.model_dump_json(indent=2), encoding="utf-8")
+                (target / "brief.md").write_text(render_brief(record, chunks), encoding="utf-8")
+                EvidenceStore(storage_root / "evidence.sqlite").save_run(record.model_dump(mode="json"))
+            else:
+                st.info(updated.get("message", "当前没有可用的财报数据。"))
     render_research_views(record, saved_sources, chunks)
 
     brief_tab, evidence_tab, followup_tab, process_tab, export_tab = st.tabs(
@@ -384,11 +387,13 @@ if page == "新建研究":
             collection_audit = None
             memory_priority = None
             if mode == "联网研究":
-                update_progress({"event": "prepare", "message": "正在整理截止日前已披露的年度收入、利润与现金流"})
-                financial_data = cached_financials(query.company, query.as_of)
+                update_progress({"event": "prepare", "message": "正在按披露月份整理截止日前的财报"})
+                financial_data = cached_financials(query.company, query.as_of, company_name)
                 update_progress({"event": "prepare", "message":
-                    f"已整理 {len(financial_data['rows'])} 个完整财年" if financial_data.get("rows")
-                    else financial_data.get("message", "暂无年度财务数据")})
+                    f"已整理 {len(financial_data.get('disclosures', []))} 个财报期间，"
+                    f"其中年度汇总覆盖 {len(financial_data.get('rows', []))} 个财年"
+                    if financial_data.get("rows") or financial_data.get("disclosures")
+                    else financial_data.get("message", "暂无可用财务数据")})
                 update_progress({"event": "prepare", "message": "正在自动识别公司官网与投资者关系网站"})
                 official_domains = tuple(cached_domains(selected_company))
                 from finnews.collect import TOPIC_LABELS, collect_sources
@@ -436,8 +441,11 @@ if page == "新建研究":
         render_result(result, root)
     elif query:
         st.info(f"已选择 {company_name or query.company} · {query.company}。点击「开始研究」生成对应报告。")
-        if mode == "联网研究" and query.company in TENCENT_SYMBOLS:
-            render_financial_panel(cached_financials(query.company, query.as_of))
+        if mode == "联网研究":
+            with st.spinner("正在加载该公司的财务披露…"):
+                preview = cached_financials(query.company, query.as_of, company_name)
+            render_financial_panel(preview)
+
 
 elif page == "研究档案":
     st.subheader("研究档案")
