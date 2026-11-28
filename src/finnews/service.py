@@ -143,7 +143,7 @@ async def research(query, sources, *, variant="B2", demo=False, dataset_kind="re
             provider = DemoProvider()
         else:
             from .providers import HostedProvider
-            provider = HostedProvider.from_env()
+            provider = HostedProvider.from_env(max_tokens=6000) if query.report_depth == "deep" else HostedProvider.from_env()
     preparation_seconds = time.perf_counter() - preparation_started
     stage_timeout = getattr(getattr(provider, "config", None), "timeout", 90)
     # Synchronous CPU preparation cannot be force-cancelled. Account for it before
