@@ -73,6 +73,10 @@ class EvidenceStore:
                     source_text[chunk.source_id] = json.loads(row[0])["text"]
                 if source_text[chunk.source_id][chunk.start:chunk.end] != chunk.text:
                     raise ValueError("Chunk offsets do not reproduce the original saved source span")
+                header = chunk.table_header
+                if header and (not header.start < header.end <= chunk.start or
+                               source_text[chunk.source_id][header.start:header.end] != header.text):
+                    raise ValueError("Table header offsets do not match the original saved source")
                 db.execute("""INSERT INTO chunks VALUES(?,?,?,?,?)
                     ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json""",
                     (chunk.id, chunk.source_id, chunk.start, chunk.end, _json(chunk)))
@@ -121,6 +125,23 @@ class EvidenceStore:
         with self._connect() as db:
             rows = db.execute("SELECT record_json FROM runs ORDER BY rowid DESC LIMIT ?", (max(0, int(limit)),))
             return [json.loads(row[0]) for row in rows]
+
+    def list_run_summaries(self, limit=100):
+        """Return compact archive rows without loading source or chunk text."""
+        with self._connect() as db:
+            rows = db.execute("SELECT created_at,record_json FROM runs ORDER BY rowid DESC LIMIT ?",
+                              (max(0, int(limit)),))
+            result = []
+            for created_at, payload in rows:
+                record = json.loads(payload)
+                query = record.get("query", {})
+                result.append({"id": record.get("id"), "created_at": created_at,
+                    "company": query.get("company"), "as_of": query.get("as_of"),
+                    "focus": query.get("focus"), "variant": record.get("variant"),
+                    "status": record.get("status"),
+                    "findings": len((record.get("brief") or {}).get("findings", [])),
+                    "seconds": record.get("timings", {}).get("total_seconds")})
+            return result
 
     def get_calls(self, run_id):
         with self._connect() as db:

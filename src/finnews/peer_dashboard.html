@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>同行财务动态对比</title>
+<style>
+:root { color-scheme: dark; font-family: Inter, system-ui, -apple-system, sans-serif;
+  --text: #f0f6ff; --muted: #a6b8d1; --line: #293952; --green: #53e7be; }
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--text); background: #0a1120; }
+main { max-width: 1320px; margin: auto; padding: clamp(16px, 3vw, 32px); }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(23px, 4vw, 36px); letter-spacing: -.04em; }
+h2 { font-size: 15px; font-weight: 640; }
+.hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap;
+  padding-bottom: 20px; }
+.hero p, .hint, .unit { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.hero p { margin-top: 7px; }
+.date { font: 660 19px ui-monospace, monospace; color: var(--green); }
+.metrics, .clock, .years, .links { display: flex; gap: 7px; flex-wrap: wrap; }
+.metrics { margin-bottom: 13px; }
+button, a { font: inherit; }
+button { color: var(--muted); background: #121e32; border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 12px; cursor: pointer; }
+button[aria-pressed="true"] { color: #bafaf0; border-color: #358775; background: #123533; }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #8ffbe0; outline-offset: 3px; }
+.grid { display: grid; grid-template-columns: 1fr .85fr; gap: 12px; }
+.panel { min-width: 0; border: 1px solid var(--line); background: #0f1a2e; border-radius: 15px; padding: 15px; }
+.panel-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.ranks { display: grid; gap: 7px; margin-top: 12px; }
+.rank { display: grid; grid-template-columns: 88px 1fr 71px; gap: 10px; align-items: center;
+  width: 100%; padding: 10px 8px; color: var(--text); text-align: left; background: #111d32; }
+.rank[aria-pressed="true"] { color: var(--text); }
+.firm { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.ticker { display: block; margin-top: 2px; font: 10px ui-monospace, monospace; color: var(--muted); }
+.track { height: 15px; border-radius: 3px; position: relative; background: #1d2c44; overflow: hidden; }
+.zero { position: absolute; top: 0; bottom: 0; width: 1px; background: #96aec8; }
+.fill { position: absolute; top: 1px; bottom: 1px; border-radius: 3px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--company), #102740 30%), var(--company));
+  transition: left .48s ease, width .48s ease, opacity .22s ease; }
+.value { text-align: right; font: 630 14px ui-monospace, monospace; }
+canvas { width: 100%; height: 183px; display: block; }
+.clock { align-items: center; margin: 14px 0 8px; }
+.clock button { min-width: 112px; }
+input[type="range"] { flex: 1; min-width: 96px; accent-color: var(--green); }
+.years { justify-content: flex-end; padding-bottom: 13px; }
+.years button { font-size: 12px; padding: 4px 9px; }
+.source { min-height: 115px; }
+.source h2 { margin-bottom: 6px; }
+.links { padding-top: 8px; }
+.links a { color: #bafaf0; text-decoration: none; border: 1px solid #36506a; border-radius: 8px;
+  padding: 4px 8px; font-size: 11px; }
+.links a:hover { text-decoration: underline; }
+.foot { margin-top: 12px; }
+[hidden] { display: none !important; }
+@media (max-width: 690px) { .grid { grid-template-columns: 1fr; } canvas { height: 155px; } }
+@media (max-width: 380px) { .rank { grid-template-columns: 76px 1fr 55px; gap: 6px; } .value { font-size: 12px; } }
+@media (prefers-reduced-motion: reduce) { .fill { transition: none; } }
+</style>
+<main>
+  <header class="hero">
+    <div><h1 id="title"></h1><p id="scope"></p></div>
+    <span id="date" class="date" aria-live="polite"></span>
+  </header>
+  <div class="metrics" id="metrics" aria-label="财务指标"></div>
+  <div class="grid">
+    <section class="panel"><div class="panel-head"><h2 id="rank-title"></h2><span class="unit" id="unit"></span></div>
+      <div class="ranks" id="ranks"></div>
+    </section>
+    <section class="panel"><div class="panel-head"><h2>历年走势</h2><span class="unit" id="years-span"></span></div>
+      <canvas id="trend" role="img" aria-label="各公司历年数据"></canvas>
+    </section>
+  </div>
+  <div id="playback" hidden>
+    <div class="clock"><button id="play" type="button">▶ 播放历年</button>
+      <input id="slider" type="range" value="0" min="0" aria-label="选择报告期">
+    </div>
+    <div class="years" id="years" aria-label="报告年份"></div>
+  </div>
+  <section class="panel source" id="source" aria-live="polite">
+    <h2 id="source-title"></h2><p id="period" class="hint"></p><div class="links" id="filings"></div>
+  </section>
+  <p class="hint foot" id="foot"></p>
+</main>
+<script type="application/json" id="dashboard-data">__DASHBOARD_DATA__</script>
+<script>
+const data = JSON.parse(document.getElementById("dashboard-data").textContent);
+const $ = id => document.getElementById(id);
+const colors = ["#53e7be", "#91a5ff", "#f3ae81"];
+const firms = new Map();
+for (const frame of data.frames) for (const row of frame.rows) firms.set(row.symbol, row.name);
+const color = new Map([...firms.keys()].map((id, i) => [id, colors[i % colors.length]]));
+const format = new Intl.NumberFormat("en-US", {maximumFractionDigits: 1, minimumFractionDigits: 1});
+const isValue = value => typeof value === "number" && Number.isFinite(value);
+const rows = new Map();
+const metricButtons = new Map();
+const yearButtons = [];
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const valueAt = (frame, id) => frame.rows.find(row => row.symbol === id)?.values[metric];
+let metric = Object.keys(data.metrics)[0];
+let index = data.frames.length - 1;
+let focus = firms.keys().next().value;
+let timer = null;
+const canvas = $("trend");
+const slider = $("slider");
+
+function button(text, action) {
+  const node = document.createElement("button");
+  node.type = "button";
+  node.textContent = text;
+  node.addEventListener("click", action);
+  return node;
+}
+
+function formatValue(value) {
+  if (!isValue(value)) return "—";
+  const signed = metric === "revenue_growth" && value > 0 ? "+" : "";
+  return signed + format.format(value) + (data.metrics[metric][1] === "%" ? "%" : "");
+}
+
+function drawTrend() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (w < 2 || !h || !data.frames.length) return;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(w * ratio);
+  canvas.height = Math.round(h * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(ratio, ratio);
+  const points = data.frames.flatMap(frame => frame.rows.map(row => row.values[metric])).filter(isValue);
+  if (!points.length) return;
+  const low = Math.min(...points), high = Math.max(...points);
+  const pad = Math.max((high - low) * .12, 1);
+  const left = 52, right = w - 15, top = 13, bottom = h - 25;
+  const x = i => data.frames.length === 1 ? (left + right) / 2 : left + i * (right - left) / (data.frames.length - 1);
+  const y = v => bottom - (v - low + pad) / (high - low + 2 * pad) * (bottom - top);
+  ctx.font = "11px system-ui";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i < 4; i++) {
+    const value = low - pad + i / 3 * (high - low + 2 * pad);
+    const line = y(value);
+    ctx.strokeStyle = "#273754";
+    ctx.beginPath(); ctx.moveTo(left, line); ctx.lineTo(right, line); ctx.stroke();
+    ctx.fillStyle = "#a6b8d1";
+    ctx.fillText(Math.round(value) + (data.metrics[metric][1] === "%" ? "%" : ""), 3, line);
+  }
+  ctx.strokeStyle = "#5d7699";
+  ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(x(index), top); ctx.lineTo(x(index), bottom); ctx.stroke();
+  ctx.setLineDash([]);
+  for (const [id] of firms) {
+    ctx.strokeStyle = ctx.fillStyle = color.get(id);
+    ctx.globalAlpha = id === focus ? 1 : .58;
+    ctx.lineWidth = id === focus ? 2.6 : 1.5;
+    ctx.beginPath();
+    let linked = false;
+    data.frames.forEach((frame, i) => {
+      const value = valueAt(frame, id);
+      if (!isValue(value)) { linked = false; return; }
+      if (linked) ctx.lineTo(x(i), y(value)); else ctx.moveTo(x(i), y(value));
+      linked = true;
+    });
+    ctx.stroke();
+    data.frames.forEach((frame, i) => {
+      const value = valueAt(frame, id);
+      if (!isValue(value)) return;
+      ctx.beginPath(); ctx.arc(x(i), y(value), i === index ? 4 : 2.3, 0, 2 * Math.PI); ctx.fill();
+    });
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#a6b8d1";
+  ctx.textAlign = "center";
+  data.frames.forEach((frame, i) => ctx.fillText(frame.end.slice(0, 4), x(i), h - 8));
+  canvas.setAttribute("aria-label", [...firms].map(([id, name]) => name + "：" +
+    data.frames.map(frame => frame.end.slice(0, 4) + " " + formatValue(valueAt(frame, id))).join("，")).join("；"));
+}
+
+function showSources(frame) {
+  const row = frame.rows.find(row => row.symbol === focus);
+  $("source-title").textContent = (firms.get(focus) || "") + " · 申报来源";
+  $("period").textContent = row ? row.start + " 至 " + row.end + " · " + data.provider : "这一期缺少可对齐的申报。";
+  $("filings").replaceChildren();
+  if (!row) return;
+  for (const filing of row.filings) {
+    const link = document.createElement("a");
+    link.href = filing.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = (filing.scope === "interim" ? "季报" : "年报") + " · " + filing.filed + " ↗";
+    $("filings").append(link);
+  }
+}
+
+function show() {
+  const frame = data.frames[index];
+  const values = data.frames.flatMap(frame => frame.rows.map(row => row.values[metric])).filter(isValue);
+  const min = Math.min(0, ...values), max = Math.max(0, ...values);
+  const position = value => 100 * (value - min) / (max - min || 1);
+  const zero = position(0);
+  $("date").textContent = frame.end;
+  const cashUnit = {CNY: "十亿元人民币", USD: "十亿美元"}[data.currency] || (data.currency || "") + " 十亿";
+  $("unit").textContent = data.metrics[metric][1] === "%" ? "%" : cashUnit;
+  slider.value = index;
+  slider.setAttribute("aria-valuetext", frame.end);
+  yearButtons.forEach((node, i) => node.setAttribute("aria-pressed", i === index));
+  for (const [key, node] of metricButtons) node.setAttribute("aria-pressed", key === metric);
+  const order = [...firms.keys()].sort((a, b) => (valueAt(frame, b) ?? -Infinity) - (valueAt(frame, a) ?? -Infinity));
+  const before = new Map([...rows].map(([id, row]) => [id, row.node.offsetTop]));
+  order.forEach((id, i) => {
+    const {node, bar, baseline, label} = rows.get(id);
+    const value = valueAt(frame, id);
+    const endpoint = isValue(value) ? position(value) : zero;
+    node.style.order = i;
+    node.setAttribute("aria-pressed", focus === id);
+    node.setAttribute("aria-label", firms.get(id) + " " + formatValue(value) + "，查看申报");
+    bar.style.left = Math.min(zero, endpoint) + "%";
+    bar.style.width = Math.abs(zero - endpoint) + "%";
+    baseline.style.left = zero + "%";
+    label.textContent = formatValue(value);
+  });
+  if (!reduceMotion.matches) for (const [id, row] of rows) {
+    const offset = before.get(id) - row.node.offsetTop;
+    if (offset) row.node.animate([{transform: `translateY(${offset}px)`}, {transform: "translateY(0)"}],
+                                 {duration: 360, easing: "ease-out"});
+  }
+  $("foot").textContent = (data.single ? "数据来自公司合并报表，使用各完整财年。"
+    : "按研究对象财年末对齐前后 7 天内的集团财报。") + "空值表示缺少可对齐数据。"
+    + (frame.missing.length ? " 当期缺少：" + frame.missing.join("、") + "。" : "");
+  showSources(frame);
+  drawTrend();
+}
+
+function pause() {
+  clearInterval(timer);
+  timer = null;
+  $("play").textContent = "▶ 播放历年";
+}
+
+function seek(value) { pause(); index = value; show(); }
+
+$("title").textContent = document.title = data.title;
+$("rank-title").textContent = data.single ? "当期指标" : "当期排名";
+$("scope").textContent = data.single ? "完整财年" : "对齐同一时点的过去 12 个月";
+if (!data.frames.length) {
+  document.querySelector(".grid").hidden = $("source").hidden = true;
+  $("foot").textContent = "这份报告暂无可对齐的财务数据。";
+} else {
+  if (data.cutoff) $("scope").textContent += " · 披露截止日 " + data.cutoff;
+  $("years-span").textContent = data.frames.length + " 个报告期";
+  for (const [key, [name]] of Object.entries(data.metrics)) {
+    const node = button(name, () => { metric = key; show(); });
+    metricButtons.set(key, node);
+    $("metrics").append(node);
+  }
+  for (const [id, name] of firms) {
+    const node = button("", () => { focus = id; show(); });
+    node.className = "rank";
+    const firm = document.createElement("span"), ticker = document.createElement("span");
+    firm.className = "firm"; firm.textContent = name;
+    ticker.className = "ticker"; ticker.textContent = id;
+    firm.append(ticker);
+    const track = document.createElement("span"), bar = document.createElement("span");
+    const baseline = document.createElement("span"), label = document.createElement("span");
+    track.className = "track"; track.setAttribute("aria-hidden", "true");
+    bar.className = "fill"; bar.style.setProperty("--company", color.get(id));
+    bar.style.width = "0";
+    baseline.className = "zero";
+    label.className = "value";
+    track.append(bar, baseline); node.append(firm, track, label);
+    $("ranks").append(node);
+    rows.set(id, {node, bar, baseline, label});
+  }
+  if (index > 0) {
+    $("playback").hidden = false;
+    slider.max = index;
+    slider.addEventListener("input", () => seek(Number(slider.value)));
+    canvas.addEventListener("click", event => {
+      const proportion = (event.clientX - canvas.getBoundingClientRect().left - 52) / (canvas.clientWidth - 67);
+      seek(Math.max(0, Math.min(data.frames.length - 1, Math.round(proportion * (data.frames.length - 1)))));
+    });
+    data.frames.forEach((frame, i) => {
+      const node = button(frame.end.slice(0, 4), () => seek(i));
+      yearButtons.push(node); $("years").append(node);
+    });
+    $("play").addEventListener("click", () => {
+      if (timer !== null) { pause(); return; }
+      if (index === data.frames.length - 1) index = 0;
+      show();
+      $("play").textContent = "Ⅱ 暂停";
+      timer = setInterval(() => {
+        index += 1;
+        show();
+        if (index === data.frames.length - 1) pause();
+      }, 1150);
+    });
+  }
+  show();
+  new ResizeObserver(drawTrend).observe(canvas);
+}
+</script>
+</html>

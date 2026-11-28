@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
-from .models import COMPANIES, Query, Source
+from .models import Query, Source
 
 
 def _dict(value: Any) -> dict:
@@ -109,7 +109,7 @@ def validate_dataset(dataset: dict, strict_protocol: bool = False) -> list[str]:
     if strict_protocol:
         if sum(q.get("split") == "dev" for q in queries) != 5 or sum(q.get("split") == "test" for q in queries) != 20:
             errors.append("Protocol requires exactly 5 development and 20 test queries")
-        if {q.get("company") for q in queries} != set(COMPANIES):
+        if {q.get("company") for q in queries} != {"AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"}:
             errors.append("Protocol requires the five configured companies")
         if not 30 <= len(sources) <= 50:
             errors.append("Protocol requires 30-50 source documents")

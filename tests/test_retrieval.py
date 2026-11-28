@@ -71,8 +71,32 @@ def test_overlap_and_per_source_caps():
     chunks = build_chunks(source(text="Revenue grew. " * 500))
     selected = select_evidence(chunks, date(2025, 2, 10), 7, token_budget=100000)
     assert len(selected) == 3
+    deep = select_evidence(chunks, date(2025, 2, 10), 7, token_budget=100000, max_per_source=6)
+    assert len(deep) == 6
     duplicate = chunks[0].model_copy(update={"id": "different-id"})
     assert len(select_evidence([chunks[0], duplicate], date(2025, 2, 10), 7, token_budget=10000)) == 1
+
+
+def test_deep_selection_prioritizes_different_documents():
+    chunks = []
+    for sid in ("s1", "s2", "s3"):
+        chunks += build_chunks(source(sid, (f"{sid} financial evidence. " * 220)))[:2]
+    ranked = chunks[:2] + chunks[2:4] + chunks[4:]
+    selected = select_evidence(ranked, date(2025, 2, 10), 7, limit=3,
+                               token_budget=100000, max_per_source=3, min_sources=3)
+    assert len({chunk.source_id for chunk in selected}) == 3
+
+
+def test_industry_measurements_rank_ahead_of_publisher_boilerplate(tmp_path):
+    boilerplate = source("about", "Apple outlook growth research. Market share analysis advisory services.")
+    measurement = source("tracker", "Apple's PC shipments grew 10.7% in the third quarter of 2025.")
+    chunks = build_chunks(boilerplate) + build_chunks(measurement)
+    for chunk in chunks:
+        chunk.source_kind = "industry"
+    retriever = Retriever(chunks, HashEncoder(), tmp_path)
+    chosen = retriever.retrieve("Apple outlook growth research", date(2025, 2, 10), 30,
+                                mode="bm25", limit=1, industry_name="Apple")
+    assert chosen[0].source_id == "tracker"
 
 
 def test_retrieval_respects_pool_exclusions_and_cache(tmp_path):

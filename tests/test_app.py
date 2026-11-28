@@ -1,11 +1,64 @@
+from datetime import date
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
+from finnews import market
 
 
-def test_streamlit_demo_renders_and_generates():
+def test_streamlit_demo_renders_and_generates(tmp_path, monkeypatch):
+    monkeypatch.setenv("FINNEWS_DATA_DIR", str(tmp_path))
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
     assert not app.exception
+    app.radio(key="research_mode").set_value("离线演示").run()
     app.button[0].click().run()
     assert not app.exception
     assert any("completed" in str(metric.value) for metric in app.metric)
+    record = app.session_state["result"]["record"]
+    finding = record.brief.findings[0]
+    cid = finding.evidence_ids[0]
+    app.button(key=f"cite-{record.id}-{finding.id}-{cid}").click().run()
+    assert not app.exception
+    assert app.session_state[f"reader_chunk_{record.id}_brief"] == cid
+    app.button(key=f"ask_{record.id}_2").click().run()
+    assert not app.exception
+    assert app.session_state[f"followups_{record.id}"][0]["status"] == "evidence_only"
+
+
+def test_tencent_selection_shows_own_financials_with_a_stale_report(tmp_path, monkeypatch):
+    monkeypatch.setenv("FINNEWS_DATA_DIR", str(tmp_path))
+
+    async def market_history(symbol):
+        return {"symbol": symbol, "price": None, "rows": [], "source": "https://example.com",
+                "currency": "HKD", "as_of": "2026-11-27", "exchange": "Hong Kong"}
+
+    monkeypatch.setattr(market, "market_history", market_history)
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
+    app.radio(key="research_mode").set_value("离线演示").run()
+    app.button[0].click().run()
+    previous = app.session_state["result"]
+    record = previous["record"]
+    old_id = record.id
+    cutoff = date(2026, 11, 27)
+    focus = "earnings, revenue and profitability, business drivers, management outlook, capital allocation and material risks"
+    record.query = record.query.model_copy(update={
+        "id": f"live-AAPL-{cutoff}-30", "company": "AAPL", "as_of": cutoff, "window_days": 30,
+        "focus": focus, "language": "zh-CN", "report_depth": "deep",
+    })
+    app.session_state["result"] = {**previous, "selection": (
+        "联网研究", "B2", record.query.id, "AAPL", cutoff, 30, focus, "zh-CN", "deep",
+    )}
+    app.session_state["company_candidates"] = [
+        {"symbol": "AAPL", "name": "Apple", "exchange": "NASDAQ"},
+        {"symbol": "0700.HK", "name": "腾讯控股", "exchange": "Hong Kong"},
+    ]
+    app.radio(key="research_mode").set_value("联网研究").run()
+    app.date_input(key="live_cutoff").set_value(cutoff).run()
+    assert any(heading.value == "当前报告 · AAPL" for heading in app.subheader)
+    company_picker = next(box for box in app.selectbox if box.label == "确认公司及上市市场")
+    company_picker.set_value(1).run()
+    assert not app.exception
+    assert app.session_state["result"]["record"].id == old_id
+    assert not any(heading.value.startswith("当前报告 ·") for heading in app.subheader)
+    assert any("腾讯控股 · 年度财务全景" in heading.value for heading in app.subheader)
+    assert any(metric.label == "经营现金流 · CNY · 百万" and metric.value == "303,052.0" for metric in app.metric)
+    assert "Apple" not in app.get("iframe")[0].proto.srcdoc

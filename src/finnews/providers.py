@@ -1,4 +1,4 @@
-"""One OpenAI-compatible model for GPT Researcher and all verification stages.
+"""One OpenAI-compatible model for drafting and all verification stages.
 
 The default endpoint is DeepSeek. Keys stay in process memory, never config files
 or run logs. Actual HTTP attempts are recorded; missing prices/usage stay null.
@@ -24,7 +24,7 @@ class ProviderConfig:
     # Current API model name: https://api-docs.deepseek.com/ (checked 2026-11-20).
     model: str = "deepseek-flash"
     timeout: float = 90.0
-    max_tokens: int = 1800
+    max_tokens: int = 6000
     input_price: float | None = None
     output_price: float | None = None
 
@@ -185,21 +185,8 @@ class HostedProvider:
         return cls(ProviderConfig.from_env())
 
     async def generate(self, stage: str, prompt: str, evidence_context: str = "") -> str:
-        if stage == "draft":
-            if not evidence_context.strip():
-                raise ProviderError("Cannot draft without selected evidence")
-            researcher = make_researcher(self.config, "Produce a FinNews financial research brief.",
-                                        self.calls, factory=self.researcher_factory)
-            try:
-                result = await asyncio.wait_for(
-                    researcher.write_report(ext_context=evidence_context, custom_prompt=prompt),
-                    timeout=self.config.timeout * 2 + 10,
-                )
-                if not isinstance(result, str) or not result.strip():
-                    raise ProviderError("GPT Researcher returned empty report")
-                return result
-            except Exception as exc:
-                raise ProviderError(f"Draft failed ({type(exc).__name__}); check endpoint and credentials") from None
+        if stage == "draft" and not evidence_context.strip():
+            raise ProviderError("Cannot draft without selected evidence")
         return await self._completion(stage, prompt, evidence_context)
 
     async def _completion(self, stage, prompt, evidence_context):

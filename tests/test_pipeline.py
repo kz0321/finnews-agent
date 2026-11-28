@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from finnews.models import Brief, Chunk, Finding, Query
-from finnews.pipeline import Pipeline, deterministic_checks, parse_json
+from finnews.pipeline import Pipeline, deterministic_checks, numeric_atoms, parse_json
 from finnews.models import Verification
 
 
@@ -65,6 +65,15 @@ async def test_supported_run_stops_after_two_calls():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("company", ["Apple Inc. (AAPL)", "Apple Inc."])
+async def test_display_name_with_requested_ticker_is_normalized(company):
+    value = draft().model_copy(update={"company": company})
+    record = await Pipeline(FakeRetriever(), ScriptedProvider([value.model_dump(mode="json"), check()])).run(QUERY)
+    assert record.status == "completed"
+    assert record.brief.company == "AAPL"
+
+
+@pytest.mark.asyncio
 async def test_wrong_number_cannot_pass_supported_label():
     provider = ScriptedProvider([draft("Revenue was 99 million US dollars.").model_dump(mode="json"),
                                  check(), {"patches": [], "remove_ids": ["F1"]}])
@@ -112,11 +121,31 @@ async def test_timeout_retains_draft_as_unverified():
 
 
 @pytest.mark.asyncio
-async def test_unknown_citation_fails_closed():
+async def test_unknown_citation_is_omitted_while_valid_finding_is_verified():
     bad = draft().model_dump(mode="json")
-    bad["findings"][0]["evidence_ids"] = ["not-selected"]
-    record = await Pipeline(FakeRetriever(), ScriptedProvider([bad])).run(QUERY)
-    assert record.status == "failed"
+    bad["findings"].append({"id": "F2", "text": "Unsupported claim.", "evidence_ids": ["not-selected"]})
+    provider = ScriptedProvider([bad, check()])
+    record = await Pipeline(FakeRetriever(), provider).run(QUERY)
+    assert record.status == "completed"
+    assert [f.id for f in record.brief.findings] == ["F1"]
+    assert {c.finding_id: c.status for c in record.checks} == {
+        "F1": "supported", "F2": "insufficient_evidence",
+    }
+    assert "not-selected" not in provider.prompts[1]
+    assert record.timings["draft_findings"] == 2
+
+
+@pytest.mark.asyncio
+async def test_revision_with_bad_citations_omits_only_affected_findings():
+    value = draft().model_dump(mode="json")
+    value["findings"].append({"id": "F2", "text": "Uncertain claim.", "evidence_ids": ["c1"]})
+    verified = check()
+    verified["findings"].append({"finding_id": "F2", "status": "insufficient_evidence"})
+    revision = {"patches": [{"id": "F2", "text": "Still unverified.", "evidence_ids": ["unknown"]}]}
+    record = await Pipeline(FakeRetriever(), ScriptedProvider([value, verified, revision])).run(QUERY)
+    assert record.status == "completed"
+    assert [f.id for f in record.brief.findings] == ["F1"]
+    assert any(c.finding_id == "F2" and c.status == "insufficient_evidence" for c in record.checks)
 
 
 @pytest.mark.asyncio
@@ -132,6 +161,18 @@ def test_json_parser_rejects_unstructured_explanations():
     assert parse_json('```json\n{"a":1}\n```') == {"a": 1}
     with pytest.raises(ValueError):
         parse_json('Explanation {"a":1}')
+
+
+def test_chinese_adjacent_numbers_and_elliptical_quote_are_checked_against_metadata():
+    assert numeric_atoms("2025财年收入增长10%") == {"2025", "10%"}
+    item = chunk(text="Revenue growth was 10%. Management discussed demand.")
+    item.title = "Fiscal 2025 first quarter results"
+    finding = draft("2025财年收入增长10%")
+    verification = Verification.model_validate(check(
+        quote="Revenue growth was 10%... Management discussed demand."))
+    result = deterministic_checks(finding, verification, [item], QUERY)
+    assert result[0].status == "supported"
+    assert result[0].quotation in item.text
 
 
 @pytest.mark.parametrize("claim,evidence", [

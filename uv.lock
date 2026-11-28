@@ -638,9 +638,12 @@ name = "finnews-agent"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "altair" },
+    { name = "pandas" },
     { name = "beautifulsoup4" },
     { name = "httpx" },
     { name = "numpy" },
+    { name = "pypdf" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "rank-bm25" },
@@ -661,10 +664,13 @@ live = [
 
 [package.metadata]
 requires-dist = [
+    { name = "altair", specifier = "==5.5.0" },
+    { name = "pandas", specifier = "==2.3.3" },
     { name = "beautifulsoup4", specifier = "==4.14.2" },
     { name = "gpt-researcher", marker = "extra == 'live'", specifier = "==0.17.0" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "numpy", specifier = "==2.2.6" },
+    { name = "pypdf", specifier = "==7.1.1" },
     { name = "pydantic", specifier = "==2.12.4" },
     { name = "pytest", marker = "extra == 'dev'", specifier = "==8.4.2" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = "==1.2.0" },

@@ -19,6 +19,7 @@ import numpy as np
 from rank_bm25 import BM25Okapi
 
 from .models import Chunk
+from .tables import core_metric, financial_table_rows
 
 TOKEN_PATTERN = re.compile(r"[$€£]?\d[\d,]*(?:\.\d+)?%?|[A-Za-z][A-Za-z0-9]*(?:[-'][A-Za-z0-9]+)*|[^\w\s]", re.UNICODE)
 CHUNK_VERSION = "sentence-offset-v1"
@@ -29,6 +30,19 @@ def financial_tokens(text):
     """Preserve financial amounts/percentages and currency symbols in lexical search."""
     return [m.group().lower().replace(",", "") if any(c.isdigit() for c in m.group())
             else m.group().lower() for m in TOKEN_PATTERN.finditer(text)]
+
+
+def industry_measurements(text, company):
+    """Return verbatim sentences containing a company, period and market measure."""
+    name = re.compile(r"(?<!\w)" + re.escape(company) + r"(?!\w)", re.I)
+    measurement = re.compile(r"shipments?|market share|sell[- ](in|through)|出货|份额", re.I)
+    value = re.compile(r"\d[\d.,]*\s*(?:%|million|thousand|万台|亿台)", re.I)
+    period = re.compile(r"\b20\d\d\b|\b[1-4]Q\d\d\b")
+    sentences = re.split(r"(?<=[.!?。！？])\s+|\n+", text)
+    for sentence in sentences:
+        if (name.search(sentence) and measurement.search(sentence) and value.search(sentence)
+                and period.search(sentence)):
+            yield sentence.strip()
 
 
 class RegexTokenizer:
@@ -95,6 +109,9 @@ def _short_title(title, tokenizer, budget=48):
 
 
 def encoder_text(chunk, tokenizer):
+    if chunk.table_header:
+        header = _short_title(chunk.table_header.text, tokenizer, budget=60)
+        return header + "\n" + chunk.text
     return _short_title(chunk.title, tokenizer) + "\n" + chunk.text
 
 
@@ -105,7 +122,8 @@ def build_chunks(source, tokenizer=None):
     The caller must use the same tokenizer as the intended encoder.
     """
     tokenizer = tokenizer or RegexTokenizer()
-    offsets = tokenizer(source.text, add_special_tokens=False, return_offsets_mapping=True)["offset_mapping"]
+    offsets = tokenizer(source.text, add_special_tokens=False, return_offsets_mapping=True,
+                        verbose=False)["offset_mapping"]
     offsets = [(int(a), int(b)) for a, b in offsets if b > a]
     if not offsets:
         return []
@@ -132,10 +150,24 @@ def build_chunks(source, tokenizer=None):
         result.append(Chunk(id="c_" + hashlib.sha256(identity.encode()).hexdigest()[:20],
             source_id=source.id, company=source.company, text=text, title=source.title,
             url=source.url, start=start, end=end, published_at=source.published_at,
+            date_status=source.date_status, source_tier=source.source_tier,
+            source_kind=source.source_kind, publisher=source.publisher,
             token_count=_token_length(tokenizer, text)))
         if last == len(offsets):
             break
         first = max(first + 1, last - 24)
+    if source.source_kind in {"official", "regulator"}:
+        for header, start, end in financial_table_rows(source.text):
+            row = source.text[start:end]
+            count = _token_length(tokenizer, row)
+            if not 0 < count <= 180 or _token_length(tokenizer, header.text) > 150:
+                continue
+            identity = f"financial-table-v1:{source.id}:{source.content_hash}:{header.start}:{header.end}:{start}:{end}"
+            result.append(Chunk(id="c_" + hashlib.sha256(identity.encode()).hexdigest()[:20],
+                source_id=source.id, company=source.company, url=source.url, title=source.title,
+                text=row, start=start, end=end, published_at=source.published_at, publisher=source.publisher,
+                date_status=source.date_status, source_tier=source.source_tier, source_kind=source.source_kind,
+                token_count=count, table_header=header))
     return result
 
 
@@ -144,7 +176,10 @@ def render_context(chunks):
     return json.dumps([{
         "id": c.id, "source_id": c.source_id, "title": c.title, "url": c.url,
         "published_at": str(c.published_at) if c.published_at else None,
+        "date_status": c.date_status, "source_tier": c.source_tier,
+        "source_kind": c.source_kind, "publisher": c.publisher,
         "background": c.background, "start": c.start, "end": c.end, "text": c.text,
+        **({"table_header": c.table_header.model_dump()} if c.table_header else {}),
     } for c in chunks], ensure_ascii=False, separators=(",", ":"))
 
 
@@ -177,11 +212,13 @@ def _too_overlapping(chunk, selected):
     return False
 
 
-def select_evidence(ranked_chunks, as_of, window_days, pinned_ids=(), limit=8, token_budget=2000):
+def select_evidence(ranked_chunks, as_of, window_days, pinned_ids=(), limit=8, token_budget=2000,
+                    max_per_source=3, max_background=2, min_sources=1):
     """Greedy shared caps with protected evidence; impossible pins fail explicitly."""
     if isinstance(as_of, str):
         as_of = date.fromisoformat(as_of)
-    if window_days not in {7, 30} or not 0 <= limit <= 8 or token_budget < 0:
+    if (window_days not in {7, 30} or not 0 <= limit <= 24 or token_budget < 0
+            or max_per_source < 1 or max_background < 0 or min_sources < 1):
         raise ValueError("Invalid evidence selection limits")
     begin = as_of - timedelta(days=window_days - 1)
     pinned = set(pinned_ids)
@@ -191,11 +228,36 @@ def select_evidence(ranked_chunks, as_of, window_days, pinned_ids=(), limit=8, t
             candidates.setdefault(chunk.id, chunk.model_copy(update={"background": chunk.published_at < begin}))
     if not pinned.issubset(candidates):
         raise ValueError("Pinned evidence is missing, undated or after the cutoff")
-    ordered = [c for c in candidates.values() if c.id in pinned] + [c for c in candidates.values() if c.id not in pinned]
+    ordered = [c for c in candidates.values() if c.id in pinned]
+    remaining = [c for c in candidates.values() if c.id not in pinned]
+    if min_sources > 1:
+        first_by_source, rest = [], []
+        seen_sources = {c.source_id for c in ordered}
+        seen_publishers = {c.publisher for c in ordered if c.publisher}
+        # Reserve early slots for different evidence classes and publishers.
+        # This prevents a long media article or filing from crowding out the
+        # company's own release, a transcript, or an independent source.
+        for kind in ("official", "regulator", "transcript", "media", "industry", "other"):
+            match = next((chunk for chunk in remaining
+                          if chunk.source_kind == kind and chunk.source_id not in seen_sources
+                          and (not chunk.publisher or chunk.publisher not in seen_publishers)), None)
+            if match is not None and len(seen_sources) < min_sources:
+                first_by_source.append(match)
+                seen_sources.add(match.source_id)
+                if match.publisher:
+                    seen_publishers.add(match.publisher)
+        for chunk in remaining:
+            if chunk.source_id not in seen_sources and len(seen_sources) < min_sources:
+                first_by_source.append(chunk)
+                seen_sources.add(chunk.source_id)
+            else:
+                rest.append(chunk)
+        remaining = first_by_source + rest
+    ordered += remaining
     selected, counts, backgrounds = [], Counter(), 0
     for chunk in ordered:
-        allowed = (len(selected) < limit and counts[chunk.source_id] < 3
-                   and (not chunk.background or backgrounds < 2)
+        allowed = (len(selected) < limit and counts[chunk.source_id] < max_per_source
+                   and (not chunk.background or backgrounds < max_background)
                    and not _too_overlapping(chunk, selected)
                    and context_token_count(render_context(selected + [chunk])) <= token_budget)
         if not allowed:
@@ -256,7 +318,8 @@ class Retriever:
         self._vectors = _normalize(np.stack(vectors))
         return self._vectors
 
-    def retrieve(self, query, as_of, window_days, mode="hybrid", pinned_ids=(), exclude_ids=(), limit=8):
+    def retrieve(self, query, as_of, window_days, mode="hybrid", pinned_ids=(), exclude_ids=(), limit=8,
+                 token_budget=2000, max_per_source=3, max_background=2, min_sources=1, industry_name=None):
         started = time.perf_counter()
         timing = {"mode": mode, "index_seconds": 0.0, "query_embedding_seconds": 0.0}
         if mode not in {"bm25", "hybrid"}:
@@ -273,9 +336,12 @@ class Retriever:
             self.events.append(timing)
             return []
         lexical_started = time.perf_counter()
-        documents = [financial_tokens(self.chunks[i].title + " " + self.chunks[i].text) or ["__empty__"] for i in eligible]
+        documents = [financial_tokens(encoder_text(self.chunks[i], self.encoder.tokenizer)) or ["__empty__"]
+                     for i in eligible]
         lexical = BM25Okapi(documents).get_scores(financial_tokens(query))
-        lexical_rank = sorted(range(len(eligible)), key=lambda j: (-float(lexical[j]), self.chunks[eligible[j]].id))[:20]
+        candidate_k = min(len(eligible), max(60, limit * 10))
+        lexical_rank = sorted(range(len(eligible)),
+                              key=lambda j: (-float(lexical[j]), self.chunks[eligible[j]].id))[:candidate_k]
         timing["lexical_seconds"] = time.perf_counter() - lexical_started
         if mode == "bm25":
             ranks = lexical_rank
@@ -286,8 +352,15 @@ class Retriever:
             index_started = time.perf_counter()
             vectors = self._document_vectors()
             timing["index_seconds"] = time.perf_counter() - index_started
-            scores = vectors[eligible] @ query_vector
-            dense_rank = sorted(range(len(eligible)), key=lambda j: (-float(scores[j]), self.chunks[eligible[j]].id))[:20]
+            # Float64 scoring avoids rare Accelerate/float32 overflow warnings
+            # observed on Apple Silicon even when both normalized operands are finite.
+            left = np.asarray(vectors[eligible], dtype=np.float64)
+            right = np.asarray(query_vector, dtype=np.float64)
+            scores = np.sum(left * right[None, :], axis=1, dtype=np.float64)
+            if not np.isfinite(scores).all():
+                raise ValueError("Semantic similarity produced non-finite scores")
+            dense_rank = sorted(range(len(eligible)),
+                                key=lambda j: (-float(scores[j]), self.chunks[eligible[j]].id))[:candidate_k]
             fused = {}
             for ranked in (lexical_rank, dense_rank):
                 for position, j in enumerate(ranked, 1):
@@ -297,13 +370,49 @@ class Retriever:
             ranks = sorted(fused, key=lambda j: (-fused[j], -float(scores[j]),
                            -float(lexical[j]), self.chunks[eligible[j]].id))
         ranked = [self.chunks[eligible[j]] for j in ranks]
-        # A pin may fall outside either top-20 list; keep it available explicitly.
+        if industry_name:
+            matches = []
+            for i in eligible:
+                chunk = self.chunks[i]
+                if chunk.source_kind != "industry":
+                    continue
+                # Titles and publisher descriptions alone cannot establish an
+                # industry fact. Require measurement, company and number in prose.
+                if not next(industry_measurements(chunk.text, industry_name), None):
+                    continue
+                matches.append(chunk)
+            score_order = {c.id: i for i, c in enumerate(ranked)}
+            matches.sort(key=lambda c: (score_order.get(c.id, len(ranked)), c.start, c.id))
+            promoted = {c.id for c in matches}
+            ranked = matches + [c for c in ranked if c.id not in promoted]
+            timing["industry_measurement_candidates"] = len(matches)
+        # Reserve a few high-scoring statement rows, with separate spans for
+        # header and row. Preserve the normal source diversity and byte caps.
+        begin = as_of - timedelta(days=window_days - 1)
+        rank = {chunk.id: i for i, chunk in enumerate(ranked)}
+        tables = [self.chunks[i] for i in eligible if self.chunks[i].table_header
+                  and self.chunks[i].published_at >= begin]
+        tables.sort(key=lambda c: (len(set(re.findall(r"\b20\d{2}\b", c.table_header.text))) < 2,
+                                   rank.get(c.id, len(rank)), c.id))
+        priority = {}
+        for chunk in tables:
+            if kind := core_metric(chunk.text):
+                priority.setdefault(kind, chunk)
+            if len(priority) == 3:
+                break
+        if priority:
+            promoted = {c.id for c in priority.values()}
+            ranked = list(priority.values()) + [c for c in ranked if c.id not in promoted]
+        # A pin may fall outside either candidate list; keep it available explicitly.
         ranked.extend(c for c in self.chunks if c.id in set(pinned_ids) and c.id not in excluded)
         selection_started = time.perf_counter()
-        selected = select_evidence(ranked, as_of, window_days, pinned_ids=pinned_ids, limit=limit)
+        selected = select_evidence(ranked, as_of, window_days, pinned_ids=pinned_ids, limit=limit,
+                                   token_budget=token_budget, max_per_source=max_per_source,
+                                   max_background=max_background, min_sources=min_sources)
         timing.update(selection_seconds=time.perf_counter() - selection_started,
                       total_seconds=time.perf_counter() - started, eligible_chunks=len(eligible),
                       selected_chunks=len(selected), cached_vectors=self.cached_vectors,
                       encoded_vectors=self.encoded_vectors)
+        timing["selected_table_rows"] = sum(c.table_header is not None for c in selected)
         self.events.append(timing)
         return selected

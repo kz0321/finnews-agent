@@ -4,11 +4,13 @@ from __future__ import annotations
 import hashlib
 from datetime import date, datetime, timezone
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-COMPANIES = {"AAPL": "Apple", "MSFT": "Microsoft", "NVDA": "NVIDIA", "AMZN": "Amazon", "GOOGL": "Alphabet"}
+COMPANIES = {"AAPL": "Apple", "MSFT": "Microsoft", "NVDA": "NVIDIA", "AMZN": "Amazon",
+             "GOOGL": "Alphabet", "TSLA": "Tesla"}
 
 
 class Record(BaseModel):
@@ -22,6 +24,11 @@ class Source(Record):
     title: str
     text: str
     published_at: date | None = None
+    date_status: Literal["verified", "estimated", "unknown"] = "verified"
+    source_tier: Literal[1, 2, 3, 4] = 1
+    source_kind: Literal["official", "regulator", "transcript", "media", "industry", "other"] = "official"
+    publisher: str = ""
+    topics: list[str] = Field(default_factory=list, max_length=8)
     retrieved_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     content_hash: str = ""
 
@@ -31,7 +38,17 @@ class Source(Record):
         if self.content_hash and self.content_hash != digest:
             raise ValueError("content_hash does not match saved source text")
         self.content_hash = digest
+        if not self.publisher:
+            self.publisher = (urlsplit(self.url).hostname or "").lower()
+        if self.published_at is None and self.date_status == "verified":
+            self.date_status = "unknown"
         return self
+
+
+class EvidenceSpan(Record):
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    text: str = Field(min_length=1)
 
 
 class Chunk(Record):
@@ -44,22 +61,36 @@ class Chunk(Record):
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     published_at: date | None = None
+    date_status: Literal["verified", "estimated", "unknown"] = "verified"
+    source_tier: Literal[1, 2, 3, 4] = 1
+    source_kind: Literal["official", "regulator", "transcript", "media", "industry", "other"] = "official"
+    publisher: str = ""
     token_count: int = Field(ge=0)
     background: bool = False
+    table_header: EvidenceSpan | None = None
 
 
 class Query(Record):
     id: str
-    company: Literal["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL"]
+    company: str = Field(min_length=1, max_length=12, pattern=r"^[A-Z0-9.-]+$")
     as_of: date
     window_days: Literal[7, 30] = 30
     focus: str = "earnings, material announcements and risks"
-    source_ids: list[str] = Field(default_factory=list, max_length=8)
+    source_ids: list[str] = Field(default_factory=list, max_length=16)
+    language: Literal["en", "zh-CN"] = "en"
+    report_depth: Literal["standard", "deep"] = "standard"
+
+    @field_validator("company", mode="before")
+    @classmethod
+    def normalize_company(cls, value):
+        return str(value).strip().upper()
 
 
 class Finding(Record):
     id: str
+    category: Literal["performance", "drivers", "outlook", "risks", "capital", "background", "other"] = "other"
     text: str = Field(min_length=1)
+    analysis: str = ""
     evidence_ids: list[str] = Field(min_length=1, max_length=8)
 
 
@@ -67,7 +98,7 @@ class Brief(Record):
     company: str
     as_of: date
     window_days: Literal[7, 30]
-    findings: list[Finding] = Field(default_factory=list, max_length=5)
+    findings: list[Finding] = Field(default_factory=list, max_length=12)
     background: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
 
@@ -93,8 +124,8 @@ class Verification(Record):
 
 
 class Revision(Record):
-    patches: list[Finding] = Field(default_factory=list, max_length=5)
-    remove_ids: list[str] = Field(default_factory=list, max_length=5)
+    patches: list[Finding] = Field(default_factory=list, max_length=12)
+    remove_ids: list[str] = Field(default_factory=list, max_length=12)
 
 
 class RunRecord(Record):
@@ -111,4 +142,5 @@ class RunRecord(Record):
     trace: list[dict] = Field(default_factory=list)
     calls: list[dict] = Field(default_factory=list)
     timings: dict = Field(default_factory=dict)
+    financials: dict = Field(default_factory=dict)
     error: str | None = None
