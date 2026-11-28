@@ -24,6 +24,29 @@ def test_streamlit_demo_renders_and_generates(tmp_path, monkeypatch):
     assert app.session_state[f"followups_{record.id}"][0]["status"] == "evidence_only"
 
 
+    chunk = next(c for c in app.session_state["result"]["chunks"] if c.id == cid)
+    app.button(key=f"timeline_open_{record.id}_{chunk.source_id}").click().run()
+    focused = app.session_state[f"reader_chunk_{record.id}_timeline"]
+    assert next(c for c in app.session_state["result"]["chunks"] if c.id == focused).source_id == chunk.source_id
+    app.chat_input[0].set_value("火星上的气温是多少？").run()
+    assert app.session_state[f"followups_{record.id}"][-1]["status"] == "insufficient_evidence"
+    app.button(key="generate").click().run()
+    new_record = app.session_state["result"]["record"]
+    assert new_record.id != record.id and new_record.source_snapshots
+    assert app.session_state[f"followups_{new_record.id}"] == []
+    assert len(app.session_state[f"followups_{record.id}"]) == 2
+
+    app.radio(key="workspace_page").set_value("研究档案").run()
+    app.button(key="open_history").click().run()
+    assert not app.exception
+    assert any("研究档案 · " in heading.value for heading in app.subheader)
+    snapshot = tmp_path / "runs" / new_record.id / "sources.json"
+    snapshot.unlink()
+    app.run()
+    assert not app.exception
+    assert any("快照" in notice.value for notice in app.error)
+
+
 def test_tencent_selection_shows_own_financials_with_a_stale_report(tmp_path, monkeypatch):
     monkeypatch.setenv("FINNEWS_DATA_DIR", str(tmp_path))
 
@@ -62,3 +85,14 @@ def test_tencent_selection_shows_own_financials_with_a_stale_report(tmp_path, mo
     assert any("腾讯控股 · 年度财务全景" in heading.value for heading in app.subheader)
     assert any(metric.label == "经营现金流 · CNY · 百万" and metric.value == "303,052.0" for metric in app.metric)
     assert "Apple" not in app.get("iframe")[0].proto.srcdoc
+
+
+def test_real_mode_explains_missing_configuration(tmp_path, monkeypatch):
+    monkeypatch.setenv("FINNEWS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("TAVILY_API_KEY", "")
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
+    assert not app.exception
+    assert app.button(key="generate").disabled
+    assert any("LLM_API_KEY" in str(w.value) for w in app.warning)

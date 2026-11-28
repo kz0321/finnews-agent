@@ -6,7 +6,7 @@ import pytest
 
 from finnews.followup import _evidence, answer_question, requested_finding
 from finnews.models import Brief, Chunk, Finding, Query, RunRecord, Source
-from finnews.presentation import highlighted_html, reader_document
+from finnews.presentation import highlighted_html, publication_timeline, reader_document
 from finnews.pipeline import evidence_coverage
 from finnews.service import DEMO_DATASET, load_corpus, research
 
@@ -186,3 +186,16 @@ async def test_failed_report_and_invalid_questions_do_not_call_model():
     for question in ["  ", "a" * 1201]:
         with pytest.raises(ValueError):
             await answer_question(record, [chunk], question, provider=provider)
+
+
+def test_timeline_filters_cutoff_and_pool_and_orders_publication_dates():
+    record, chunk, source = bundle()
+    others = [source.model_copy(update={"id": sid, "published_at": day}) for sid, day in [
+        ("old", date(2024, 1, 1)), ("future", date(2025, 2, 1)), ("unknown", None),
+        ("outside", date(2025, 1, 10))]]
+    record.query.source_ids += ["old", "future", "unknown"]
+    entries = publication_timeline(record, [chunk], [source] + others)
+    assert [e.source_id for e in entries] == ["old", "s1"]
+    assert entries[0].background and not entries[1].background
+    assert entries[1].finding_ids == ("F1", "F3") and entries[1].chunk_id == "c1"
+    assert publication_timeline(record, [chunk], [])[0].source_id == "s1"

@@ -13,10 +13,13 @@ from urllib.parse import urlsplit
 
 from .models import Brief, COMPANIES, FindingCheck, Query, Revision, RunRecord, Verification
 from .research_memory import unresolved_topics
-from .retrieval import industry_measurements, render_context
+from .retrieval import (CL100K_CONTEXT_BUDGET, DEFAULT_MAX_CHUNKS_PER_SOURCE, EVIDENCE_CONTEXT_BUDGET,
+                        MAX_EVIDENCE_CHUNKS, SMALL_POOL_MAX_CHUNKS_PER_SOURCE, industry_measurements,
+                        render_context, select_evidence)
 from .tables import core_metric, signed_table_row, unit_qualified_amounts
+from .verification import quantity_binding_error
 
-PROMPT_VERSION = "finnews-studio-v6"
+PROMPT_VERSION = "finnews-studio-v7"
 DEFAULT_EVIDENCE_BUDGET = 28000
 DEFAULT_CHUNK_LIMIT = 20
 DEFAULT_PER_SOURCE = 4
@@ -114,14 +117,16 @@ def numeric_atoms(text):
         text, re.I)}
 
 
-def _exact_quote(quotation, evidence_texts):
-    """Recover one auditable exact span when a verifier joins quotes with ellipses."""
-    candidates = [quotation.strip()]
-    candidates += [part.strip(" \t\n\r\"'“”‘’") for part in re.split(r"\.{3,}|…+", quotation)]
-    for candidate in sorted(candidates, key=len, reverse=True):
+def _exact_quotes(quotation, evidence_texts):
+    """Yield auditable spans when a verifier joins quotes with ellipses."""
+    exact = quotation.strip()
+    if exact and any(exact in text for text in evidence_texts):
+        yield exact
+        return
+    parts = [part.strip(" \t\n\r\"'“”‘’") for part in re.split(r"\.{3,}|…+", quotation)]
+    for candidate in sorted(parts, key=len, reverse=True):
         if len(candidate) >= 20 and any(candidate in text for text in evidence_texts):
-            return candidate
-    return ""
+            yield candidate
 
 
 def financial_markers(text):
@@ -147,6 +152,32 @@ def financial_markers(text):
     return markers
 
 
+def _quoted_claim_error(claim, quotation, chunks, language):
+    table_chunks = [chunk for chunk in chunks if chunk.table_header and chunk.text.strip() == quotation]
+    if table_chunks:
+        for chunk in table_chunks:
+            header = chunk.table_header.text
+            amounts = unit_qualified_amounts(header, quotation)
+            grounding = " ".join((signed_table_row(quotation), header, *amounts))
+            if (numeric_atoms(claim).issubset(numeric_atoms(grounding))
+                    and financial_markers(claim).issubset(financial_markers(grounding))):
+                return None
+        return "A numerical amount, unit or period is missing from the quoted table row and header"
+    if language == "zh-CN" or re.search(r"[\u3400-\u9fff]", claim):
+        metadata = " ".join(f"{chunk.title} {chunk.published_at}" for chunk in chunks)
+        metadata_periods = {year for year in numeric_atoms(metadata) if re.fullmatch(r"20\d{2}", year)}
+        if not numeric_atoms(claim).issubset(numeric_atoms(quotation) | metadata_periods):
+            return "A numerical amount, unit or period is missing from the exact quotation"
+        grounding = quotation + " " + metadata
+    else:
+        if reason := quantity_binding_error(claim, quotation):
+            return reason
+        grounding = quotation
+    if not financial_markers(claim).issubset(financial_markers(grounding)):
+        return "Currency, fiscal period or explicit date differs from cited text"
+    return None
+
+
 def deterministic_checks(brief, verification, selected, query):
     """Necessary checks, not a replacement for semantic or human evaluation."""
     chunks = {c.id: c for c in selected}
@@ -158,6 +189,7 @@ def deterministic_checks(brief, verification, selected, query):
     begin = query.as_of - timedelta(days=query.window_days - 1)
     for finding in brief.findings:
         check = mapping[finding.id].model_copy(deep=True)
+        check.original_spans = []
         claim_text = f"{finding.text} {finding.analysis}".strip()
         reason = None
         cited = [chunks[c] for c in finding.evidence_ids if c in chunks]
@@ -167,28 +199,28 @@ def deterministic_checks(brief, verification, selected, query):
             reason = "Citation has unknown or post-cutoff publication date"
         elif check.status == "supported":
             evidence_texts = [chunks[c].text for c in check.evidence_ids if c in chunks]
-            grounding = " ".join(
-                f"{c.title} {c.published_at or ''} " +
-                (f"{signed_table_row(c.text)} {c.table_header.text}" if c.table_header else c.text)
-                for c in cited)
-            table_atoms = {atom for c in cited if c.table_header
-                           for amount in unit_qualified_amounts(c.table_header.text, c.text)
-                           for atom in numeric_atoms(amount)}
             if not check.evidence_ids or not set(check.evidence_ids).issubset(finding.evidence_ids):
                 reason = "Verifier evidence IDs must be cited by the finding"
-            elif not (exact_quote := _exact_quote(check.quotation, evidence_texts)):
+            else:
                 reason = "Verifier quotation is not an exact original span"
-            elif not numeric_atoms(claim_text).issubset(numeric_atoms(grounding) | table_atoms):
-                reason = "A numerical amount, unit or period is missing from cited text"
-            elif not financial_markers(claim_text).issubset(financial_markers(grounding)):
-                reason = "Currency, fiscal period or explicit date differs from cited text"
-            elif all(c.published_at < begin for c in cited) and not (
+                for exact_quote in _exact_quotes(check.quotation, evidence_texts):
+                    quoted_chunks = [chunks[cid] for cid in dict.fromkeys(check.evidence_ids)
+                                     if exact_quote in chunks[cid].text]
+                    reason = _quoted_claim_error(claim_text, exact_quote, quoted_chunks, query.language)
+                    if reason:
+                        continue
+                    check.quotation = exact_quote
+                    for chunk in quoted_chunks:
+                        offset = chunk.start + chunk.text.index(exact_quote)
+                        check.original_spans.append({"chunk_id": chunk.id, "source_id": chunk.source_id,
+                                                     "start": offset, "end": offset + len(exact_quote)})
+                    break
+            if not reason and all(c.published_at < begin for c in cited) and not (
                 "background" in finding.text.lower() and any(str(c.published_at) in finding.text for c in cited)
             ):
                 reason = "Background-only evidence cannot establish an event in the requested window"
-            else:
-                check.quotation = exact_quote
         if reason:
+            check.original_spans = []
             check.status = "insufficient_evidence"
             check.reason = reason
         result.append(check)
@@ -208,24 +240,32 @@ def _filter_citations(findings, selected):
 
 
 class Pipeline:
-    def __init__(self, retriever, provider: Provider, store=None, timeout_seconds=90, progress=None):
+    def __init__(self, retriever, provider: Provider, store=None, timeout_seconds=90,
+                 total_timeout_seconds=240, progress=None):
         self.retriever = retriever
         self.provider = provider
         self.store = store
         self.timeout_seconds = timeout_seconds
         self.progress = progress
+        self.total_timeout_seconds = total_timeout_seconds
+        if min(timeout_seconds, total_timeout_seconds) <= 0:
+            raise ValueError("Timeout budgets must be positive")
 
-    async def run(self, query: Query, variant="B2", dataset_kind="real") -> RunRecord:
+    async def run(self, query: Query, variant="B2", dataset_kind="real", source_snapshots=None) -> RunRecord:
         if variant not in {"B0", "B1", "B2"}:
             raise ValueError("variant must be B0, B1 or B2")
         record = RunRecord(id=uuid.uuid4().hex, query=query, variant=variant,
-                           dataset_kind=dataset_kind, encoder=str(self.retriever.encoder.model_id))
+                           dataset_kind=dataset_kind, encoder=str(self.retriever.encoder.model_id),
+                           source_snapshots=source_snapshots or {})
         start = time.perf_counter()
         call_start = len(self.provider.calls)
         repair_used = False
         selected = []
+        current_stage = "retrieve"
 
         def trace(state, **kwargs):
+            nonlocal current_stage
+            current_stage = state
             row = {"state": state, "elapsed_seconds": round(time.perf_counter()-start, 4), **kwargs}
             record.trace.append(row)
             if self.progress:
@@ -247,11 +287,18 @@ class Pipeline:
                 except Exception:
                     pass
 
+        def remaining_budget():
+            remaining = self.total_timeout_seconds - (time.perf_counter() - start)
+            if remaining <= 0:
+                raise TimeoutError("Research deadline exhausted")
+            return min(self.timeout_seconds, remaining)
+
         async def invoke(stage, schema, payload, selected):
             nonlocal repair_used
             context = render_context(selected)
-            raw = await asyncio.wait_for(self.provider.generate(stage, _prompt(stage, schema, payload), context),
-                                         timeout=self.timeout_seconds)
+            prompt = _prompt(stage, schema, payload)
+            budget = remaining_budget()
+            raw = await asyncio.wait_for(self.provider.generate(stage, prompt, context), timeout=budget)
             try:
                 return schema.model_validate(parse_json(raw))
             except (ValueError, TypeError):
@@ -259,10 +306,11 @@ class Pipeline:
                     raise ValueError("Schema validation failed; the run's single repair was already used")
                 repair_used = True
                 trace("schema_repair", original_stage=stage)
-                repaired = await asyncio.wait_for(self.provider.generate(
-                    "repair", _prompt("repair", schema, {"invalid_response": raw, "original_stage": stage,
-                                                         "query": payload.get("query", {})}), context),
-                    timeout=self.timeout_seconds)
+                repair_prompt = _prompt("repair", schema, {"invalid_response": raw, "original_stage": stage,
+                                                          "query": payload.get("query", {})})
+                budget = remaining_budget()
+                repaired = await asyncio.wait_for(self.provider.generate("repair", repair_prompt, context),
+                                                  timeout=budget)
                 return schema.model_validate(parse_json(repaired))
 
         def validate_brief(brief):
@@ -279,22 +327,31 @@ class Pipeline:
             if brief.background:
                 raise ValueError("Background must be a dated, cited finding so it passes the same verification")
         try:
-            evidence_budget = int(os.getenv("FINNEWS_EVIDENCE_BUDGET", str(DEFAULT_EVIDENCE_BUDGET)))
+            deep = query.report_depth == "deep"
+            token_counter = os.getenv("FINNEWS_TOKEN_COUNTER", "bytes")
+            standard_budget = CL100K_CONTEXT_BUDGET if token_counter == "cl100k" else EVIDENCE_CONTEXT_BUDGET
+            deep_budget = 7000 if token_counter == "cl100k" else DEFAULT_EVIDENCE_BUDGET
+            evidence_budget = int(os.getenv("FINNEWS_EVIDENCE_BUDGET", str(deep_budget if deep else standard_budget)))
+            chunk_limit = DEFAULT_CHUNK_LIMIT if deep else MAX_EVIDENCE_CHUNKS
+            max_per_source = (DEFAULT_PER_SOURCE if deep else SMALL_POOL_MAX_CHUNKS_PER_SOURCE
+                              if len(query.source_ids) <= 2 else DEFAULT_MAX_CHUNKS_PER_SOURCE)
+            min_sources = DEFAULT_MIN_SOURCES if deep else 1
             trace("retrieve", prompt_version=PROMPT_VERSION,
-                  token_counter=os.getenv("FINNEWS_TOKEN_COUNTER", "bytes"), evidence_budget=evidence_budget,
-                  source_ids=query.source_ids, limits={"chunks": DEFAULT_CHUNK_LIMIT,
-                  "per_source": DEFAULT_PER_SOURCE, "background": DEFAULT_BACKGROUND,
-                  "minimum_sources": DEFAULT_MIN_SOURCES})
+                  token_counter=token_counter, evidence_budget=evidence_budget,
+                  source_ids=query.source_ids, limits={"chunks": chunk_limit,
+                  "per_source": max_per_source, "background": DEFAULT_BACKGROUND,
+                  "minimum_sources": min_sources})
             question = f"{query.company} {query.focus}"
             retrieval_start = time.perf_counter()
             selected = self.retriever.retrieve(question, query.as_of, query.window_days,
                                                mode="bm25" if variant == "B0" else "hybrid",
-                                               limit=DEFAULT_CHUNK_LIMIT, token_budget=evidence_budget,
-                                               max_per_source=DEFAULT_PER_SOURCE,
+                                               limit=chunk_limit, token_budget=evidence_budget,
+                                               max_per_source=max_per_source,
                                                max_background=DEFAULT_BACKGROUND,
-                                               min_sources=DEFAULT_MIN_SOURCES if query.report_depth == "deep" else 3,
+                                               min_sources=min_sources,
                                                **({"industry_name": COMPANIES.get(query.company, query.company)}
                                                   if query.report_depth == "deep" and dataset_kind == "real" else {}))
+            remaining_budget()
             record.timings["initial_retrieval_seconds"] = round(time.perf_counter() - retrieval_start, 4)
             record.timings["vector_cache_hit"] = getattr(self.retriever, "cache_hit", False)
             record.initial_selected_ids = [c.id for c in selected]
@@ -343,20 +400,17 @@ class Pipeline:
                 trace("recover", query_count=len(verified.retrieval_queries))
                 new = self.retriever.retrieve(" ".join(verified.retrieval_queries), query.as_of,
                     query.window_days, mode="hybrid", exclude_ids=record.initial_selected_ids, limit=2,
-                    token_budget=evidence_budget, max_per_source=DEFAULT_PER_SOURCE,
+                    token_budget=evidence_budget, max_per_source=max_per_source,
                     max_background=DEFAULT_BACKGROUND, min_sources=2)
-                from .retrieval import select_evidence
-                # Recovery must never remove context cited by the draft. The
-                # revision model sees the original findings, so replacing an
-                # earlier chunk would make an otherwise repairable run fail.
-                pinned = {c.id for c in selected}
+                remaining_budget()
+                pinned = {cid for finding in record.brief.findings for cid in finding.evidence_ids}
+                ranked = [c for c in selected if c.id in pinned] + new + [c for c in selected if c.id not in pinned]
                 try:
-                    candidate = select_evidence(selected + new, query.as_of, query.window_days,
-                        pinned_ids=pinned, limit=min(MAX_RECOVERY_CHUNKS, len(selected) + len(new)),
-                        token_budget=evidence_budget, max_per_source=DEFAULT_PER_SOURCE,
-                        max_background=DEFAULT_BACKGROUND,
-                        min_sources=DEFAULT_MIN_SOURCES if query.report_depth == "deep" else 3)
-                    if len(candidate) > len(selected):
+                    candidate = select_evidence(ranked, query.as_of, query.window_days, pinned_ids=pinned,
+                        limit=MAX_RECOVERY_CHUNKS if deep else chunk_limit,
+                        token_budget=evidence_budget, max_per_source=max_per_source,
+                        max_background=DEFAULT_BACKGROUND, min_sources=min_sources)
+                    if pinned.issubset({c.id for c in candidate}):
                         selected = candidate
                 except ValueError:
                     trace("recovery_skipped", reason="new evidence exceeded shared context limits")
@@ -383,6 +437,8 @@ class Pipeline:
                 trace("recheck", finding_count=len(changed))
                 checked = await invoke("recheck", Verification,
                     {**payload, "brief": temporary.model_dump(mode="json")}, selected)
+                if checked.retrieval_queries:
+                    raise ValueError("Recheck cannot start another recovery cycle")
                 final_checks += deterministic_checks(temporary, checked, selected, query)
                 for check in final_checks:
                     if check.finding_id in patches and check.status == "supported":
@@ -400,7 +456,10 @@ class Pipeline:
             record.status = "completed"
             trace("finish", reason="bounded_cycle_complete", unresolved_ids=sorted(removed | omitted))
         except (TimeoutError, asyncio.TimeoutError):
-            record.error = "Model stage timed out; retained draft is unverified."
+            record.error = "Research time budget exhausted; retained draft is unverified."
+            record.error_code = "TIMEOUT"
+            record.error_stage = current_stage
+            record.retryable = True
             record.status = "unverified" if record.brief else "failed"
             trace("timeout")
         except Exception as exc:
@@ -409,6 +468,10 @@ class Pipeline:
             if isinstance(exc, ValueError) and type(exc) is ValueError:
                 record.error = str(exc)
             record.status = "failed"
+            record.error_code = getattr(exc, "code", "VALIDATION_ERROR" if isinstance(exc, ValueError)
+                                        else "INTERNAL_ERROR")
+            record.error_stage = current_stage
+            record.retryable = getattr(exc, "retryable", False)
             trace("failed", error_type=type(exc).__name__)
         finally:
             record.calls = self.provider.calls[call_start:]

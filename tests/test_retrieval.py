@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from finnews.models import Source
-from finnews.retrieval import (HashEncoder, RegexTokenizer, Retriever, build_chunks,
+from finnews.retrieval import (HashEncoder, RegexTokenizer, Retriever, _token_offsets, build_chunks,
                               context_token_count, encoder_text, financial_tokens,
                               render_context, select_evidence)
 
@@ -133,3 +133,43 @@ def test_demo_encoder_is_deterministic_and_labelled():
 
 def test_empty_pool_returns_no_evidence(tmp_path):
     assert Retriever([], HashEncoder(), tmp_path).retrieve("any", date(2025, 2, 10), 7) == []
+
+
+def test_token_offsets_uses_fast_tokenizer_backend():
+    class Backend:
+        def __init__(self):
+            self.truncation = True
+
+        def no_truncation(self):
+            self.truncation = False
+
+        def encode(self, text, add_special_tokens=False):
+            assert not self.truncation
+            return type("Encoding", (), {"offsets": [(0, len(text))]})()
+
+    class FastTokenizer:
+        backend_tokenizer = Backend()
+
+        def __call__(self, *args, **kwargs):
+            raise AssertionError("Fast backend should provide offsets directly")
+
+    tokenizer = FastTokenizer()
+    assert _token_offsets(tokenizer, "short text") == [(0, 10)]
+    assert tokenizer.backend_tokenizer.truncation is True
+
+
+def test_vector_cache_is_reused_across_retriever_instances(tmp_path, monkeypatch):
+    chunks = build_chunks(source("memory-cache", "A unique memory cache sentinel passage."))
+    encoder = HashEncoder()
+    initial = Retriever(chunks, encoder, tmp_path)
+    initial._document_vectors()
+    assert initial.encoded_vectors == 1
+
+    def unexpected_disk_read(*args, **kwargs):
+        raise AssertionError("Expected the process vector cache to avoid disk I/O")
+
+    monkeypatch.setattr("finnews.retrieval.np.load", unexpected_disk_read)
+    replay = Retriever(chunks, encoder, tmp_path)
+    replay._document_vectors()
+    assert replay.cached_vectors == 1
+    assert replay.encoded_vectors == 0

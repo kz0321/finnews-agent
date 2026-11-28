@@ -12,7 +12,8 @@ from pydantic import Field
 from .models import Brief, Finding, FindingCheck, Record, Verification
 from .pipeline import _prompt, deterministic_checks, parse_json, report_findings
 from .providers import HostedProvider
-from .retrieval import financial_tokens, render_context, select_evidence
+from .retrieval import (DEFAULT_MAX_CHUNKS_PER_SOURCE, SMALL_POOL_MAX_CHUNKS_PER_SOURCE,
+                        financial_tokens, render_context, select_evidence)
 
 
 class AnswerDraft(Record):
@@ -75,7 +76,8 @@ def _evidence(record, chunks, question, history):
         -(int(target is not None and c.id in target.evidence_ids)),
         -len(terms & _tokens(c.title + " " + c.text)), -(c.id in record.selected_ids), c.id))
     token_budget = 1500 if os.getenv("FINNEWS_TOKEN_COUNTER", "bytes") == "cl100k" else 6000
-    per_source = 8 if len(record.query.source_ids) <= 2 else 3
+    per_source = (SMALL_POOL_MAX_CHUNKS_PER_SOURCE if len(record.query.source_ids) <= 2
+                  else DEFAULT_MAX_CHUNKS_PER_SOURCE)
     return select_evidence(ranked, record.query.as_of, record.query.window_days,
                            limit=6, token_budget=token_budget, max_per_source=per_source), target
 
@@ -105,8 +107,11 @@ def _demo_answer(answer, record, selected, target):
         seen.add(sentence)
         fid = f"A{len(answer.findings) + 1}"
         answer.findings.append(Finding(id=fid, text=sentence, evidence_ids=[chunk.id]))
+        offset = chunk.start + chunk.text.index(sentence)
         answer.checks.append(FindingCheck(finding_id=fid, status="supported", evidence_ids=[chunk.id],
-            quotation=sentence, reason="Exact match in the saved passage."))
+            quotation=sentence, reason="Exact match in the saved passage.",
+            original_spans=[{"chunk_id": chunk.id, "source_id": chunk.source_id,
+                             "start": offset, "end": offset + len(sentence)}]))
         if len(answer.findings) == (1 if target else 3):
             break
     if answer.findings:

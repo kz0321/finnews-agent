@@ -5,18 +5,20 @@ import asyncio
 import json
 import os
 from datetime import date, datetime
+from importlib.util import find_spec
 from pathlib import Path
+from uuid import uuid4
 
 import streamlit as st
 
-from finnews.models import Query, Chunk, RunRecord
+from finnews.models import Query
 from finnews.market import search_companies, discover_domains, market_history
 from finnews.dashboard import render_financial_panel, render_market, render_research_views
 from finnews.hk_financials import TENCENT_SYMBOLS
 from finnews.peers import fetch_comparison
 from finnews.pipeline import render_brief, report_findings
 from finnews.workspace import focus_reference, render_reader, render_followups, render_agent_run
-from finnews.service import (DEMO_DATASET, data_dir, load_collection_cache, load_corpus,
+from finnews.service import (DEMO_DATASET, data_dir, load_collection_cache, load_corpus, load_run, parse_corpus,
                              research, save_collection_cache)
 from finnews.store import EvidenceStore
 from finnews.research_memory import recall_search_priority
@@ -24,19 +26,17 @@ from finnews.research_memory import recall_search_priority
 
 st.set_page_config(page_title="FinNews Research Studio", page_icon="◈", layout="wide",
                    initial_sidebar_state="expanded")
+st.html("<style>" + (Path(__file__).parent / ".streamlit" / "theme.css").read_text(encoding="utf-8") + "</style>")
 st.markdown("""
 <style>
-    .stApp { background: #f5f7fb; }
     .block-container { max-width: 1380px; padding-top: 1.6rem; padding-bottom: 3rem; }
-    [data-testid="stSidebar"] { background: #0b1324; }
-    [data-testid="stSidebar"] * { color: #e8eef9; }
-    [data-testid="stMetric"] { background: white; border: 1px solid #e2e8f0; border-radius: 14px;
+    [data-testid="stMetric"] { background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
         padding: 14px 16px; box-shadow: 0 5px 18px rgba(15, 23, 42, .04); }
     div[data-testid="stStatusWidget"] { border-radius: 14px; }
-    .fin-hero { background: linear-gradient(120deg,#0b1324 0%,#172554 58%,#0f766e 120%);
+    .fin-hero { background: linear-gradient(120deg,#101014 0%,#21181d 55%,#4c1720 120%);
         color: white; padding: 28px 32px; border-radius: 18px; margin-bottom: 18px;
         box-shadow: 0 14px 36px rgba(15,23,42,.18); }
-    .fin-kicker { color:#93c5fd; font-size:.78rem; font-weight:700; letter-spacing:.12em; }
+    .fin-kicker { color:#f5a0a7; font-size:.78rem; font-weight:700; letter-spacing:.12em; }
     .fin-title { font-size:2rem; font-weight:750; margin:.25rem 0; }
     .fin-subtitle { color:#cbd5e1; max-width:850px; line-height:1.65; }
     .original-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
@@ -109,6 +109,9 @@ def render_result(result, storage_root, *, archived=False):
     metrics[3].metric("发布方", publishers)
     metrics[4].metric("证据片段", len(record.selected_ids))
     metrics[5].metric("研究耗时", f"{record.timings.get('total_seconds', 0):.1f} 秒")
+    if record.error_code:
+        message = f"运行状态 {record.error_code} · {record.error_stage or '研究处理'}"
+        st.warning(message + (" · 可重试" if record.retryable else ""))
     if record.variant == "B2" and record.status == "completed" and "draft_findings" in record.timings:
         st.caption(f"草稿 {record.timings['draft_findings']} 条，最终 {findings} 条通过核验。")
         if findings == 0:
@@ -207,19 +210,20 @@ def render_archive(storage_root: Path):
     labels = {row["id"]: f"{row['company']} · {row['as_of']} · {row['variant']} · {row['status']} · {row['id'][:8]}"
               for row in rows}
     selected = st.selectbox("查看历史报告", list(labels), format_func=labels.get)
-    report_path = storage_root / "runs" / selected / "brief.md"
-    record_path = storage_root / "runs" / selected / "run.json"
+    try:
+        record, chunks, sources, output = load_run(storage_root, selected)
+    except (OSError, ValueError):
+        st.error("报告的原始资料快照或引用未通过校验，或本地档案文件缺失。")
+        return
+    report_path = Path(output) / "brief.md"
+    record_path = Path(output) / "run.json"
     if report_path.exists():
-        if record_path.exists() and st.button("查看档案详情（含时间线和图表）"):
+        if record_path.exists() and st.button("查看档案详情（含时间线和图表）", key="open_history"):
             st.session_state["archive_details"] = selected
         markdown = report_path.read_text(encoding="utf-8")
         if record_path.exists() and st.session_state.get("archive_details") == selected:
-            record = RunRecord.model_validate_json(record_path.read_text(encoding="utf-8"))
-            chunks_path = record_path.parent / "chunks.json"
-            chunks = [Chunk.model_validate(c) for c in json.loads(chunks_path.read_text())] if chunks_path.exists() else []
-            render_result({"record": record, "chunks": chunks,
-                "sources": store.get_sources(record.query.source_ids), "output": str(record_path.parent)},
-                storage_root, archived=True)
+            render_result({"record": record, "chunks": chunks, "sources": sources, "output": output},
+                          storage_root, archived=True)
         else:
             st.markdown(markdown)
         cols = st.columns(2)
@@ -271,9 +275,7 @@ if page == "新建研究":
         uploaded = st.file_uploader("资料快照（JSON）", type="json")
         if uploaded:
             try:
-                path = root / "imported-corpus.json"
-                path.write_bytes(uploaded.getvalue())
-                dataset, sources, queries = load_corpus(path)
+                dataset, sources, queries = parse_corpus(uploaded.getvalue())
                 choice = st.selectbox("研究问题", range(len(queries)), format_func=lambda i: queries[i].id)
                 query = queries[choice]
                 dataset_kind = dataset.get("dataset_kind", "real")
@@ -343,7 +345,21 @@ if page == "新建研究":
             except ValueError as exc:
                 st.error(f"公司代码或研究设置无效：{exc}")
 
-    start = st.button("开始研究", type="primary", disabled=query is None, width="stretch")
+    missing = []
+    if mode != "离线演示" and not deepseek_ready:
+        missing.append("LLM_API_KEY（或 OPENAI_API_KEY）")
+    if mode == "联网研究" and not tavily_ready:
+        missing.append("TAVILY_API_KEY")
+    if missing:
+        st.warning("请在项目的 .env 中配置 " + "、".join(missing) + "，也可切换到离线演示。")
+    live_dependencies_missing = mode != "离线演示" and any(
+        find_spec(package) is None for package in ("gpt_researcher", "sentence_transformers")
+    )
+    if live_dependencies_missing:
+        st.warning("真实研究需要联网依赖，请在项目目录执行 uv sync --extra live。")
+    start = st.button("开始研究", key="generate", type="primary",
+                      disabled=query is None or bool(missing) or live_dependencies_missing,
+                      width="stretch")
     if start:
         status = st.status("正在启动研究任务…", expanded=True)
         progress_bar = st.progress(0)
@@ -390,7 +406,7 @@ if page == "新建研究":
                     update_progress({"event": "collect_finish",
                                      "message": f"已复用本地资料缓存，共 {len(sources)} 篇原文"})
                 else:
-                    audit_path = root / "collection-audit.json"
+                    audit_path = root / "collection-audits" / f"{uuid4().hex}.json"
                     sources = asyncio.run(collect_sources(query,
                         audit_path=audit_path, allowed_domains=official_domains,
                         company_name=company_name, progress=update_progress, priority_topic=priority_topic))

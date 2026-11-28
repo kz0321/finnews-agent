@@ -5,15 +5,17 @@ MiniLMEncoder is the actual CPU semantic retriever used by non-demo runs.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
 import re
 import tempfile
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from datetime import date, timedelta
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from rank_bm25 import BM25Okapi
@@ -24,6 +26,32 @@ from .tables import core_metric, financial_table_rows
 TOKEN_PATTERN = re.compile(r"[$€£]?\d[\d,]*(?:\.\d+)?%?|[A-Za-z][A-Za-z0-9]*(?:[-'][A-Za-z0-9]+)*|[^\w\s]", re.UNICODE)
 CHUNK_VERSION = "sentence-offset-v1"
 MINILM_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+
+MAX_EVIDENCE_CHUNKS = 8
+DEFAULT_MAX_CHUNKS_PER_SOURCE = 3
+SMALL_POOL_MAX_CHUNKS_PER_SOURCE = 8
+EVIDENCE_CONTEXT_BUDGET = 8000
+CL100K_CONTEXT_BUDGET = 2000
+_VECTOR_MEMORY_CACHE_LIMIT = 2048
+_VECTOR_MEMORY_CACHE = OrderedDict()
+_VECTOR_MEMORY_CACHE_LOCK = Lock()
+
+
+def _cached_vector(key):
+    with _VECTOR_MEMORY_CACHE_LOCK:
+        vector = _VECTOR_MEMORY_CACHE.get(key)
+        if vector is not None:
+            _VECTOR_MEMORY_CACHE.move_to_end(key)
+        return vector
+
+
+def _remember_vector(key, vector):
+    value = np.asarray(vector, dtype=np.float32).copy()
+    with _VECTOR_MEMORY_CACHE_LOCK:
+        _VECTOR_MEMORY_CACHE[key] = value
+        _VECTOR_MEMORY_CACHE.move_to_end(key)
+        while len(_VECTOR_MEMORY_CACHE) > _VECTOR_MEMORY_CACHE_LIMIT:
+            _VECTOR_MEMORY_CACHE.popitem(last=False)
 
 
 def financial_tokens(text):
@@ -101,6 +129,15 @@ def _token_length(tokenizer, text):
     return len(tokenizer.encode(text, add_special_tokens=False))
 
 
+def _token_offsets(tokenizer, text):
+    backend = getattr(tokenizer, "backend_tokenizer", None)
+    if backend is not None:
+        backend = copy.deepcopy(backend)
+        backend.no_truncation()
+        return backend.encode(text, add_special_tokens=False).offsets
+    return tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)["offset_mapping"]
+
+
 def _short_title(title, tokenizer, budget=48):
     offsets = tokenizer(title, add_special_tokens=False, return_offsets_mapping=True)["offset_mapping"]
     if len(offsets) <= budget:
@@ -122,8 +159,7 @@ def build_chunks(source, tokenizer=None):
     The caller must use the same tokenizer as the intended encoder.
     """
     tokenizer = tokenizer or RegexTokenizer()
-    offsets = tokenizer(source.text, add_special_tokens=False, return_offsets_mapping=True,
-                        verbose=False)["offset_mapping"]
+    offsets = _token_offsets(tokenizer, source.text)
     offsets = [(int(a), int(b)) for a, b in offsets if b > a]
     if not offsets:
         return []
@@ -291,12 +327,18 @@ class Retriever:
             fingerprint = json.dumps({"encoder": self.encoder.model_id, "text": text}, ensure_ascii=False)
             cache = self.cache_dir / (hashlib.sha256(fingerprint.encode()).hexdigest() + ".npz")
             paths.append(cache)
+            vector = _cached_vector(cache.stem)
+            if vector is not None and vector.ndim == 1 and vector.size == 384 and np.isfinite(vector).all():
+                vectors[index] = vector
+                self.cached_vectors += 1
+                continue
             if cache.exists():
                 try:
                     with np.load(cache, allow_pickle=False) as data:
                         vector = data["vector"]
                     if vector.ndim == 1 and vector.size == 384 and np.isfinite(vector).all():
                         vectors[index] = vector
+                        _remember_vector(cache.stem, vector)
                         self.cached_vectors += 1
                         continue
                 except (OSError, ValueError, KeyError):
@@ -307,6 +349,7 @@ class Retriever:
             self.encoded_vectors += len(missing)
             for index, vector in zip(missing, generated, strict=True):
                 vectors[index] = vector
+                _remember_vector(paths[index].stem, vector)
                 with tempfile.NamedTemporaryFile(dir=self.cache_dir, suffix=".npz", delete=False) as handle:
                     temp_path = Path(handle.name)
                     np.savez_compressed(handle, vector=vector)
@@ -339,7 +382,7 @@ class Retriever:
         documents = [financial_tokens(encoder_text(self.chunks[i], self.encoder.tokenizer)) or ["__empty__"]
                      for i in eligible]
         lexical = BM25Okapi(documents).get_scores(financial_tokens(query))
-        candidate_k = min(len(eligible), max(60, limit * 10))
+        candidate_k = max(60, limit * 10) if limit > MAX_EVIDENCE_CHUNKS or industry_name else 20
         lexical_rank = sorted(range(len(eligible)),
                               key=lambda j: (-float(lexical[j]), self.chunks[eligible[j]].id))[:candidate_k]
         timing["lexical_seconds"] = time.perf_counter() - lexical_started

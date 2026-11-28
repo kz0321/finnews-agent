@@ -221,3 +221,15 @@ def test_official_aspnet_form_wrapper_does_not_delete_disclosure():
     assert body.strip() in text
     assert "Revenue | 2024 | 100" in text
     assert "Navigation" not in text
+
+
+def test_retrieval_metrics_accepts_dev_and_all_splits():
+    from finnews.evaluation import retrieval_metrics
+
+    dataset = load_dataset(DATASET)
+    for split, count in (("dev", 5), ("test", 20), ("all", 25)):
+        result = retrieval_metrics(dataset, [], {}, split=split)
+        assert result["split"] == split
+        assert result["variants"]["B2"]["expected_queries"] == count
+    with pytest.raises(ValueError, match="split must be"):
+        retrieval_metrics(dataset, [], {}, split="unknown")

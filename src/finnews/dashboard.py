@@ -11,6 +11,7 @@ from streamlit.components.v1 import html as embed_html
 
 from .financials import LABELS, financial_observations
 from .peer_view import company_dashboard_data, peer_dashboard_html
+from .workspace import render_timeline
 
 KINDS = {"official": "公司披露", "regulator": "监管文件", "transcript": "电话会",
          "media": "媒体报道", "industry": "行业研究", "other": "其他资料"}
@@ -65,7 +66,8 @@ def render_research_views(record, sources, chunks):
                    "财报用于核对数字，外部资料用于补充经营背景与不同观点；同一发布方的转载不等于独立证据。")
         if not any(s.source_kind in {"media", "industry"} for s in sources):
             st.info("本次缺少可读取的媒体或行业材料，对竞争格局与外部争议的覆盖仍有限。")
-        st.bar_chart(pd.DataFrame([{"资料类型": k, "文档数": v} for k, v in counts.items()]).set_index("资料类型"))
+        if counts:
+            st.bar_chart(pd.DataFrame([{"资料类型": k, "文档数": v} for k, v in counts.items()]).set_index("资料类型"))
         selected = st.multiselect("筛选资料类型", list(counts), default=list(counts))
         keyword = st.text_input("搜索材料标题或正文", placeholder="例如：现金流、guidance、风险")
         for source in sources:
@@ -80,6 +82,8 @@ def render_research_views(record, sources, chunks):
     with timeline:
         st.caption("从早到晚排列，箭头只表示时间顺序。日期为文献披露日，不自动当作事件发生日；同日材料归在同一节点。")
         st.markdown(timeline_html(record, sources, chunks), unsafe_allow_html=True)
+        with st.expander("按节点查看引用与原文"):
+            render_timeline(record, chunks, sources)
         undated = [s for s in sources if s.published_at is None]
         if undated:
             with st.expander(f"日期待确认 · {len(undated)} 篇（未放入时间轴）"):

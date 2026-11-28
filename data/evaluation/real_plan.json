@@ -187,7 +187,7 @@
     {
       "id": "real-amzn-2024-02-01",
       "company": "AMZN",
-      "url": "https://ir.aboutamazon.com/news-release/news-release-details/2024/Amazon-com-Announces-Fourth-Quarter-Results/default.aspx",
+      "url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872424000006/amzn-20231231xex991.htm",
       "title": "AMZN official earnings release 2024-02-01",
       "published_at": "2024-02-01",
       "date_basis": "Dated official release/event; must be reviewed against downloaded original",
@@ -232,7 +232,7 @@
     {
       "id": "real-googl-2024-01-30",
       "company": "GOOGL",
-      "url": "https://abc.xyz/investor/events/event-details/2024/2023-q4-earnings-call/",
+      "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204424000014/googexhibit991q42023.htm",
       "title": "GOOGL official earnings call 2024-01-30",
       "published_at": "2024-01-30",
       "date_basis": "Dated official release/event; must be reviewed against downloaded original",

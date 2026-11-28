@@ -189,7 +189,8 @@ async def test_collection_never_uses_search_snippets(monkeypatch, tmp_path):
     def response(request):
         value = "2025-01-30"
         return httpx.Response(200, headers={"content-type": "text/html"},
-                              text=f'<meta property="article:published_time" content="{value}">')
+                              text=f'<html><head><meta property="article:published_time" content="{value}"></head>'
+                                   f'<body><article>{text}</article></body></html>')
 
     path = tmp_path / "audit.json"
     query = Query(id="q", company="AAPL", as_of=date(2025, 1, 31))

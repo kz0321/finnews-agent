@@ -5,6 +5,7 @@ COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 RUN uv sync --frozen --no-dev
 COPY app.py ./
+COPY .streamlit ./.streamlit
 COPY data ./data
 ENV PATH="/app/.venv/bin:$PATH" FINNEWS_DATA_DIR=/app/runtime
 EXPOSE 8501

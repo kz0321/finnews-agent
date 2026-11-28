@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import streamlit as st
 
 from .followup import answer_question
-from .presentation import highlighted_html, reader_document
+from .presentation import highlighted_html, publication_timeline, reader_document
 
 
 def render_agent_run(record):
@@ -106,6 +106,39 @@ def render_reader(record, chunks, sources, slot="brief"):
             st.caption("来源网页地址无效。")
     except ValueError:
         st.error("原文快照与片段不一致，无法可靠定位。请重新导入正确的资料。")
+
+
+def render_timeline(record, chunks, sources):
+    st.caption("按资料发布日期排列，发布日期不等于事件发生日期。每个节点代表一份资料，转载不自动视为独立事件。")
+    timeline, reader = st.columns([1.15, 1], gap="large")
+    with timeline:
+        a, b = st.columns(2)
+        current_only = a.checkbox("只看窗口内资料", value=True, key=f"timeline_current_{record.id}")
+        cited_only = b.checkbox("只看报告引用", key=f"timeline_cited_{record.id}")
+        newest_first = st.toggle("最新资料在前", key=f"timeline_reverse_{record.id}")
+        entries = publication_timeline(record, chunks, sources)
+        shown = [e for e in entries if (not current_only or not e.background) and (not cited_only or e.finding_ids)]
+        if newest_first:
+            shown.reverse()
+        st.caption(f"共 {len(shown)} 份资料 · 点击节点下方按钮定位原文")
+        findings = {f.id: f for f in record.brief.findings} if record.brief else {}
+        for entry in shown:
+            with st.container(border=True):
+                st.markdown(f'<div class="timeline-date">{entry.published_at.isoformat()} '
+                            f'· {"历史背景" if entry.background else "窗口内资料"}</div>', unsafe_allow_html=True)
+                st.write(entry.title)
+                for fid in entry.finding_ids:
+                    st.caption(f"关联结论 {fid}")
+                    st.write(findings[fid].text)
+                if not entry.finding_ids:
+                    st.caption("资料已保存，尚未被这份简报引用。")
+                st.button("在右侧查看原文", key=f"timeline_open_{record.id}_{entry.source_id}",
+                    disabled=entry.chunk_id is None, on_click=focus_reference,
+                    args=(record.id, entry.chunk_id, "", "timeline"))
+        if not shown:
+            st.info("当前筛选下没有资料，请调整筛选条件。")
+    with reader:
+        render_reader(record, chunks, sources, slot="timeline")
 
 
 def render_followups(record, chunks, sources):

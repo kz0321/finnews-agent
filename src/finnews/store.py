@@ -15,6 +15,18 @@ def _json(record):
     return json.dumps(record, ensure_ascii=False, default=str)
 
 
+def valid_chunk_offsets(chunk, source):
+    if not 0 <= chunk.start < chunk.end <= len(source.text):
+        return False
+    if source.text[chunk.start:chunk.end] != chunk.text:
+        return False
+    header = chunk.table_header
+    return header is None or (
+        0 <= header.start < header.end <= chunk.start
+        and source.text[header.start:header.end] == header.text
+    )
+
+
 class EvidenceStore:
     def __init__(self, path):
         self.path = Path(path)
@@ -53,30 +65,41 @@ class EvidenceStore:
     def upsert_source(self, source: Source):
         # IDs identify immutable text snapshots. Reusing one for new text would
         # invalidate saved offsets and citations in historical runs.
+        source = Source.model_validate(source.model_dump())
         with self._connect() as db:
-            old = db.execute("SELECT content_hash FROM sources WHERE id=?", (source.id,)).fetchone()
-            if old and old[0] != source.content_hash:
-                raise ValueError("Source ID already belongs to a different text snapshot")
-            db.execute("""INSERT INTO sources VALUES(?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET company=excluded.company,url=excluded.url,
-                record_json=excluded.record_json""",
+            old = db.execute("SELECT record_json FROM sources WHERE id=?", (source.id,)).fetchone()
+            if old:
+                saved = Source.model_validate_json(old[0])
+                if saved.content_hash != source.content_hash:
+                    raise ValueError("Source ID already belongs to a different text snapshot; use a new ID")
+                if saved.snapshot_hash != source.snapshot_hash:
+                    raise ValueError("Source snapshot metadata is immutable; use a new source ID")
+                return  # Preserve the original retrieval timestamp as well.
+            db.execute("""INSERT INTO sources VALUES(?,?,?,?,?)""",
                 (source.id, source.company, source.url, source.content_hash, _json(source)))
 
     def save_chunks(self, chunks):
         with self._connect() as db:
-            source_text = {}
+            sources = {}
             for chunk in chunks:
-                if chunk.source_id not in source_text:
+                if chunk.source_id not in sources:
                     row = db.execute("SELECT record_json FROM sources WHERE id=?", (chunk.source_id,)).fetchone()
                     if not row:
                         raise ValueError("Save a source before its chunks")
-                    source_text[chunk.source_id] = json.loads(row[0])["text"]
-                if source_text[chunk.source_id][chunk.start:chunk.end] != chunk.text:
+                    sources[chunk.source_id] = Source.model_validate_json(row[0])
+                source = sources[chunk.source_id]
+                if not valid_chunk_offsets(chunk, source):
                     raise ValueError("Chunk offsets do not reproduce the original saved source span")
-                header = chunk.table_header
-                if header and (not header.start < header.end <= chunk.start or
-                               source_text[chunk.source_id][header.start:header.end] != header.text):
-                    raise ValueError("Table header offsets do not match the original saved source")
+                if any(getattr(chunk, key) != getattr(source, key)
+                       for key in ("company", "url", "title", "published_at")):
+                    raise ValueError("Chunk metadata differs from its immutable source snapshot")
+                existing = db.execute("SELECT record_json FROM chunks WHERE id=?", (chunk.id,)).fetchone()
+                if existing:
+                    saved = Chunk.model_validate_json(existing[0])
+                    if any(getattr(saved, key) != getattr(chunk, key) for key in
+                           ("source_id", "start", "end", "text", "company", "url", "title", "published_at",
+                            "table_header")):
+                        raise ValueError("Chunk ID already belongs to a different immutable span")
                 db.execute("""INSERT INTO chunks VALUES(?,?,?,?,?)
                     ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json""",
                     (chunk.id, chunk.source_id, chunk.start, chunk.end, _json(chunk)))

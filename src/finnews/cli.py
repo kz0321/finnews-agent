@@ -6,6 +6,7 @@ import asyncio
 import json
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
 from .models import Query
 from .service import DEMO_DATASET, data_dir, load_corpus, research
@@ -99,7 +100,7 @@ async def execute(args):
         query = Query(id=f"live-{args.company}-{args.as_of}", company=args.company, as_of=args.as_of,
                       window_days=args.days, focus=args.focus, language=args.language,
                       report_depth=args.depth)
-        sources = await collect_sources(query, audit_path=root / "collection-audit.json",
+        sources = await collect_sources(query, audit_path=root / "collection-audits" / f"{uuid4().hex}.json",
                                         allowed_domains=args.domains, company_name=args.company_name)
         query.source_ids = [s.id for s in sources][:16]
         output = root / "collected.json"

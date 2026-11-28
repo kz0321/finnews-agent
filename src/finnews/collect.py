@@ -21,7 +21,7 @@ from .hk_financials import TENCENT_SYMBOLS
 from .providers import ProviderConfig, ProviderError, make_researcher
 from .research_memory import SEARCH_TOPICS as MEMORY_TOPICS
 
-COLLECTOR_VERSION = "issuer-verified-v5"
+COLLECTOR_VERSION = "issuer-verified-v6"
 MAX_SOURCES = 16
 MIN_DOCUMENTS = 5
 MIN_PUBLISHERS = 3
@@ -334,7 +334,7 @@ def company_relevant(title, text, symbol, display_name, kind, topics):
 
 def _clean_html(html):
     soup = BeautifulSoup(html, "html.parser")
-    for node in soup(["script", "style", "noscript", "svg", "nav", "footer"]):
+    for node in soup(["head", "script", "style", "noscript", "svg", "nav", "footer"]):
         node.decompose()
     from .tables import html_table_text
     for table in soup.find_all("table"):
@@ -376,32 +376,31 @@ def _pdf_text(content):
         return ""
 
 
-async def _fetch_original(client, url, domains):
+async def _fetch_page(client, url, domains):
     """Second read for missing search content; validates every redirect destination."""
     for _ in range(4):
         if not allowed_url(url, domains):
-            return "", None
+            return None
         try:
             response = await client.get(url, follow_redirects=False)
         except httpx.HTTPError:
-            return "", None
+            return None
         if response.is_redirect:
             url = urljoin(url, response.headers.get("location", ""))
             continue
         if response.status_code != 200:
-            return "", None
+            return None
         content_type = response.headers.get("content-type", "").lower()
         if "pdf" in content_type or urlsplit(url).path.lower().endswith(".pdf"):
-            return _pdf_text(response.content), None
+            return canonical_url(url), "", _pdf_text(response.content), _hkex_filing_date(url)
         if "html" in content_type or "text" in content_type:
-            return _clean_html(response.text), metadata_date(response.text)
-        return "", None
-    return "", None
-
-
-async def _page_date(client, url, domains):
-    _, published = await _fetch_original(client, url, domains)
-    return published
+            soup = BeautifulSoup(response.text, "html.parser")
+            title = soup.title.get_text(" ", strip=True) if soup.title else ""
+            body = soup.find("article") or soup.find("main") or soup.body
+            return (canonical_url(url), title,
+                    _clean_html(str(body) if body else response.text), metadata_date(response.text))
+        return None
+    return None
 
 
 async def _tavily_search(client, api_key, search_query, domains, start, end):
@@ -532,20 +531,31 @@ async def collect_sources(query: Query, *, audit_path=None, config=None, allowed
             raw = raw if isinstance(raw, str) else ""
             text = _clean_html(raw) if re.search(r"<table\b", raw, re.I) else _clean_extracted_text(raw)
             page_published = (metadata_date(raw) if raw else None) or _hkex_filing_date(url)
-            original_read = False
+            original_title = ""
+            estimated = _parse_date(extracted_row.get("published_date") or row.get("published_date"))
             tier, kind, publisher = classify_source(url, official, query.company)
             identity_unconfirmed = not issuer_matches(query.company, url, text)
             complete_statement = (kind in {"official", "regulator"} and financial_pdf_reads < 3
                                   and urlsplit(url).path.lower().endswith(".pdf") and "\n|" not in text
                                   and re.search(r"results|annual report|quarter|financial statements|業績|业绩",
                                                 url + " " + str(row.get("title") or ""), re.I))
-            if len(text) < MIN_SOURCE_CHARS or identity_unconfirmed or complete_statement:
-                downloaded, fallback_date = await _fetch_original(client, url, domains)
-                original_read = True
+            if (len(text) < MIN_SOURCE_CHARS or identity_unconfirmed or complete_statement
+                    or page_published is None and estimated is None):
+                page = await _fetch_page(client, url, domains)
                 financial_pdf_reads += int(bool(complete_statement))
-                page_published = page_published or fallback_date
-                if len(downloaded) >= MIN_SOURCE_CHARS:
-                    text = _clean_extracted_text(downloaded)
+                if page is not None:
+                    final_url, page_title, downloaded, fallback_date = page
+                    if len(downloaded) >= MIN_SOURCE_CHARS and relevant_source_url(query.company, final_url):
+                        if final_url in known_urls:
+                            source = known_urls[final_url]
+                            source.topics = sorted(set(source.topics) | set(row.get("topics", [])))
+                            continue
+                        if final_url != url:
+                            estimated = None
+                        url, original_title = final_url, page_title
+                        text = _clean_extracted_text(downloaded)
+                        page_published = fallback_date
+                        tier, kind, publisher = classify_source(url, official, query.company)
             if not issuer_matches(query.company, url, text):
                 rejected.append({"url": url, "reason": "hkex_issuer_unconfirmed_or_mismatched"})
                 continue
@@ -555,21 +565,17 @@ async def collect_sources(query: Query, *, audit_path=None, config=None, allowed
             digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
             if digest in known_hashes:
                 continue
-            estimated = _parse_date(extracted_row.get("published_date") or row.get("published_date"))
-            if page_published is None and estimated is None and not original_read:
-                page_published = await _page_date(client, url, domains)
             published = page_published or estimated
             date_status = "verified" if page_published else ("estimated" if estimated else "unknown")
             if published is not None and published > query.as_of:
                 rejected.append({"url": url, "reason": "future_publication_date",
                                  "published_at": published.isoformat()})
                 continue
-            title = str(row.get("title") or extracted_row.get("title") or url)
+            title = str(original_title or row.get("title") or extracted_row.get("title") or url)
             if not company_relevant(title, text, query.company, display_name, kind, row.get("topics", [])):
                 rejected.append({"url": url, "reason": "unrelated_company_material"})
                 continue
-            source_id = "src-" + hashlib.sha256((url + "\n" + digest).encode()).hexdigest()[:20]
-            source = Source(id=source_id, company=query.company, url=url,
+            source = Source(id="", company=query.company, url=url,
                 title=title, text=text,
                 published_at=published, date_status=date_status, source_tier=tier,
                 source_kind=kind, publisher=publisher, topics=row.get("topics", []),
@@ -587,12 +593,15 @@ async def collect_sources(query: Query, *, audit_path=None, config=None, allowed
     try:
         notify("collect_start", "正在启动多主题、分层资料搜索", company=query.company,
                official_domains=list(official), search_domains=len(domains))
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60), transport=transport,
-                                     headers={"User-Agent": "FinNewsCourseProject/0.2"}) as client:
+        async with (
+            asyncio.timeout(timeout),
+            httpx.AsyncClient(timeout=httpx.Timeout(60), transport=transport,
+                              headers={"User-Agent": "FinNewsCourseProject/0.2"}) as client,
+        ):
             if researcher_factory:
                 config = config or ProviderConfig.from_env()
-                rows = await asyncio.wait_for(_legacy_research_rows(query, config, domains, display_name,
-                                                                    calls, events, researcher_factory), timeout=timeout)
+                rows = await _legacy_research_rows(query, config, domains, display_name,
+                                                   calls, events, researcher_factory)
                 await process_rows(rows, client, result)
             else:
                 deep = query.report_depth == "deep"
@@ -627,8 +636,7 @@ async def collect_sources(query: Query, *, audit_path=None, config=None, allowed
                         else:
                             search_query = f"{display_name} {query.company} {topic_query}. Focus: {query.focus}"
                         tasks.append(_tavily_search(client, api_key, search_query, targeted_domains, start, query.as_of))
-                    responses = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True),
-                                                       timeout=timeout)
+                    responses = await asyncio.gather(*tasks, return_exceptions=True)
                     topic_batches = []
                     for topic, response in zip(wave, responses, strict=True):
                         if isinstance(response, Exception):
@@ -656,6 +664,8 @@ async def collect_sources(query: Query, *, audit_path=None, config=None, allowed
                         notify("search_expand", f"补搜资料缺口：{labels}" if deep else f"继续检索：{labels}",
                                topics=list(wave), **quality)
 
+        for source in result:
+            source.id = "src-" + source.snapshot_hash[:20]
         result.sort(key=lambda source: (source.published_at is None, source.source_tier,
                                         -(source.published_at.toordinal() if source.published_at else 0)))
         quality = source_quality(result, query.as_of)
@@ -669,6 +679,9 @@ async def collect_sources(query: Query, *, audit_path=None, config=None, allowed
         notify("collect_finish", f"资料采集完成：{len(result)} 篇原文、{quality['publishers']} 个发布方",
                source_count=len(result), **quality)
         return result[:MAX_SOURCES]
+    except TimeoutError:
+        error = "TIMEOUT"
+        raise ProviderError("资料采集超时，请稍后重试。", code=error, retryable=True) from None
     except Exception as exc:
         error = type(exc).__name__
         if isinstance(exc, (ProviderError, ValueError)):
