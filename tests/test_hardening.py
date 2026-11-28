@@ -150,3 +150,21 @@ async def test_collection_deadline_covers_page_fetch_and_audits_timeout(tmp_path
             config=ProviderConfig("secret"), transport=httpx.MockTransport(slow), timeout=.03, audit_path=audit)
     assert err.value.code == "TIMEOUT" and err.value.retryable
     assert json.loads(audit.read_text())["error"] == "TIMEOUT"
+
+
+def test_translated_disclosure_date_and_wrapped_quote_match_original_span():
+    text = "Revenue was 100\nmillion USD. Profit was 20 million USD."
+    chunk = Chunk(id="c", source_id="s", company="AAPL", url="https://example.test", title="Release",
+                  text=text, start=15, end=15 + len(text), token_count=16, published_at=date(2025, 1, 20))
+    query = Query(id="q", company="AAPL", as_of=date(2025, 1, 25), source_ids=["s"], language="zh-CN")
+    finding = Finding(id="F", text="Apple 于2025年1月20日披露收入为100 million USD。", evidence_ids=["c"])
+    brief = Brief(company="AAPL", as_of=query.as_of, window_days=30, findings=[finding])
+    verification = Verification.model_validate({"findings": [{"finding_id": "F", "status": "supported",
+        "evidence_ids": ["c"], "quotation": "Revenue was 100 million USD."}]})
+    check = deterministic_checks(brief, verification, [chunk], query)[0]
+    assert check.status == "supported"
+    assert check.quotation == "Revenue was 100\nmillion USD."
+    assert check.original_spans[0]["end"] == 15 + len(check.quotation)
+
+    brief.findings[0].text = finding.text.replace("1月20日", "1月21日")
+    assert deterministic_checks(brief, verification, [chunk], query)[0].status == "insufficient_evidence"

@@ -34,6 +34,8 @@ Net cash flows generated from operating activities       80,400        72,500
     check = Verification.model_validate({"findings": [{"finding_id": finding.id, "status": "supported",
         "evidence_ids": [row.id], "quotation": row.text}]})
     assert deterministic_checks(brief, check, selected, query)[0].status == "supported"
+    finding.text = "Operating cash flow in 2025 was RMB72,500 million."
+    assert deterministic_checks(brief, check, selected, query)[0].status == "insufficient_evidence"
     finding.text = "Operating cash flow in 2025 was RMB80,400 billion."
     assert deterministic_checks(brief, check, selected, query)[0].status == "insufficient_evidence"
 

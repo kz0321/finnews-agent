@@ -112,11 +112,14 @@ def timeline_html(record, sources, chunks):
     lookup = {c.id: c for c in chunks}
     supported = {c.finding_id for c in record.checks if c.status == "supported"}
     findings = [f for f in (record.brief.findings if record.brief else []) if f.id in supported]
-    dates = sorted({s.published_at for s in sources if s.published_at})
+    pool = set(record.query.source_ids)
+    dated = [s for s in sources if s.id in pool and s.company == record.query.company
+             and s.published_at is not None and s.published_at <= record.query.as_of]
+    dates = sorted({s.published_at for s in dated})
     sections = []
     for day in dates:
         cards = []
-        for source in [s for s in sources if s.published_at == day]:
+        for source in [s for s in dated if s.published_at == day]:
             related = [f for f in findings if any(cid in lookup and lookup[cid].source_id == source.id
                                                 for cid in f.evidence_ids)]
             summary = " ".join(f.text for f in related[:2]) if related else source.text[:260]
@@ -131,13 +134,13 @@ def timeline_html(record, sources, chunks):
         sections.append(f'<section class="fn-node"><div class="fn-node-date"><b>{day}</b>'
                         f'<span>● →</span></div><div class="fn-event-stack">{"".join(cards)}</div></section>')
     css = """<style>
-    .fn-timeline{padding:12px 4px;color:#172554}.fn-node{display:grid;grid-template-columns:150px 1fr;gap:20px}
+    .fn-timeline{padding:12px 4px;color:var(--text-color,#f3f3f4)}.fn-node{display:grid;grid-template-columns:150px 1fr;gap:20px}
     .fn-node-date{display:flex;align-items:flex-start;justify-content:space-between;padding-top:18px;font-size:14px}
-    .fn-node-date span{color:#0f766e}.fn-event-stack{border-left:2px solid #99c8c2;padding:0 0 22px 24px}
-    .fn-event{background:white;border:1px solid #dce5ef;border-radius:12px;padding:18px 22px;margin-bottom:12px}
+    .fn-node-date span{color:#f5a0a7}.fn-event-stack{border-left:2px solid #573035;padding:0 0 22px 24px}
+    .fn-event{background:var(--surface,#151517);border:1px solid var(--line,#383538);border-radius:12px;padding:18px 22px;margin-bottom:12px}
     .fn-event h4{font-size:17px;margin:6px 0 14px;line-height:1.5}.fn-event p{line-height:1.8;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
-    .fn-event-meta,.fn-event small{color:#58677a;font-size:12px}.fn-event a{color:#0f766e;font-weight:650}
-    .fn-time-arrow{margin-left:164px;color:#0f766e;font-size:22px;margin-top:-18px;margin-bottom:8px}
+    .fn-event-meta,.fn-event small{color:#aaa5a7;font-size:12px}.fn-event a{color:#f5a0a7;font-weight:650}
+    .fn-time-arrow{margin-left:164px;color:#f5a0a7;font-size:22px;margin-top:-18px;margin-bottom:8px}
     @media(max-width:640px){.fn-node{grid-template-columns:1fr;gap:8px}.fn-node-date{justify-content:flex-start;gap:18px}.fn-time-arrow{margin-left:4px}}
     </style>"""
     return css + '<div class="fn-timeline">' + '<div class="fn-time-arrow">↓</div>'.join(sections) + '</div>'

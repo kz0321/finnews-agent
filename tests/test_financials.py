@@ -144,13 +144,17 @@ async def test_sec_failure_does_not_fabricate_financials():
 
 
 def test_timeline_exposes_all_dates_and_escapes_material():
-    record = SimpleNamespace(checks=[], brief=None)
+    query = SimpleNamespace(source_ids=["a", "b", "future"], company="EX", as_of=date(2025, 1, 3))
+    record = SimpleNamespace(checks=[], brief=None, query=query)
     a = SimpleNamespace(published_at=date(2025, 1, 1), source_kind="official", publisher="example.com",
-                        id="a", title="<script>attack</script>", text="Release", date_status="verified",
+                        id="a", company="EX", title="<script>attack</script>", text="Release", date_status="verified",
                         url="https://example.com/a")
     b = copy.copy(a)
     b.published_at, b.id, b.url = date(2025, 1, 2), "b", "javascript:alert(1)"
-    html = timeline_html(record, [b, a], [])
+    future = copy.copy(a)
+    future.published_at, future.id = date(2025, 2, 1), "future"
+    html = timeline_html(record, [b, a, future], [])
+    assert "2025-02-01" not in html
     assert html.index("2025-01-01") < html.index("2025-01-02")
     assert "javascript:" not in html and "<script>" not in html
     assert "&lt;script&gt;" in html and "↓" in html
