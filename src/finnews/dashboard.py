@@ -113,7 +113,9 @@ def render_financial_panel(data):
     if not data.get("disclosures") and not data.get("official_reports"):
         _render_annual_panel(data)
         return
-    monthly, annual = st.tabs(["按月看财报", "年度及同行对比"])
+    annual, monthly = st.tabs(["年度及同行对比", "按月看财报"])
+    with annual:
+        _render_annual_panel(data)
     with monthly:
         if data.get("disclosures"):
             render_monthly_disclosures(data)
@@ -126,8 +128,6 @@ def render_financial_panel(data):
                              "财报原文", display_text="打开原文")}, width="stretch")
         if not data.get("disclosures"):
             st.info("可从上面的原文查看详细数据。当前还没有可绘图的结构化金额。")
-    with annual:
-        _render_annual_panel(data)
 
 
 def render_monthly_disclosures(data):

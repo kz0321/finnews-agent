@@ -90,6 +90,8 @@ def test_tencent_selection_shows_own_financials_with_a_stale_report(tmp_path, mo
     assert not app.exception
     assert app.session_state["result"]["record"].id == old_id
     assert not any(heading.value.startswith("当前报告 ·") for heading in app.subheader)
+    finance_tabs = [tab.label for tab in app.tabs if tab.label in {"年度及同行对比", "按月看财报"}]
+    assert finance_tabs == ["年度及同行对比", "按月看财报"]
     assert any("腾讯控股 · 年度财务全景" in heading.value for heading in app.subheader)
     assert any(metric.label == "经营现金流 · CNY · 百万" and metric.value == "303,052.0" for metric in app.metric)
     assert "Apple" not in app.get("iframe")[0].proto.srcdoc
