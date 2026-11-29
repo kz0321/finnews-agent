@@ -5,6 +5,8 @@ import html
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from .store import valid_chunk_offsets
+
 
 @dataclass(frozen=True)
 class TimelineEntry:
@@ -74,6 +76,6 @@ def reader_document(chunk, sources):
     source = next((s for s in sources if s.id == chunk.source_id), None)
     if source is None:
         return chunk.text, (0, len(chunk.text)), False
-    if source.text[chunk.start:chunk.end] != chunk.text:
+    if not valid_chunk_offsets(chunk, source):
         raise ValueError("Saved evidence does not match its original source")
     return source.text, (chunk.start, chunk.end), True

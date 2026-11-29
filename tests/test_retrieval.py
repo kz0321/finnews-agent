@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 
 from finnews.models import Source
-from finnews.retrieval import (HashEncoder, RegexTokenizer, Retriever, build_chunks,
+from finnews.retrieval import (HashEncoder, RegexTokenizer, Retriever, _token_offsets, build_chunks,
                               context_token_count, encoder_text, financial_tokens,
-                              render_context, select_evidence, _token_offsets)
+                              render_context, select_evidence)
 
 
 def source(sid="s1", text="Revenue increased to $10.5 billion in Q1 2025.", day=date(2025, 2, 10)):
@@ -37,29 +37,6 @@ def test_long_title_is_bounded_for_encoder_but_retained_as_metadata():
 
 def test_financial_tokenization_retains_amounts_and_percentages():
     assert financial_tokens("EPS $1,234.50, growth 10.2% and Q1 FY2025") == ["eps", "$1234.50", ",", "growth", "10.2%", "and", "q1", "fy2025"]
-
-
-def test_token_offsets_uses_fast_tokenizer_backend():
-    class Backend:
-        def __init__(self):
-            self.truncation = True
-
-        def no_truncation(self):
-            self.truncation = False
-
-        def encode(self, text, add_special_tokens=False):
-            assert not self.truncation
-            return type("Encoding", (), {"offsets": [(0, len(text))]})()
-
-    class FastTokenizer:
-        backend_tokenizer = Backend()
-
-        def __call__(self, *args, **kwargs):
-            raise AssertionError("Fast backend should provide offsets directly")
-
-    tokenizer = FastTokenizer()
-    assert _token_offsets(tokenizer, "short text") == [(0, 10)]
-    assert tokenizer.backend_tokenizer.truncation is True
 
 
 def test_cutoff_window_background_source_diversity_and_token_budget(monkeypatch):
@@ -94,27 +71,32 @@ def test_overlap_and_per_source_caps():
     chunks = build_chunks(source(text="Revenue grew. " * 500))
     selected = select_evidence(chunks, date(2025, 2, 10), 7, token_budget=100000)
     assert len(selected) == 3
-    expanded = select_evidence(chunks, date(2025, 2, 10), 7, token_budget=100000, max_per_source=8)
-    assert 3 < len(expanded) <= 8
+    deep = select_evidence(chunks, date(2025, 2, 10), 7, token_budget=100000, max_per_source=6)
+    assert len(deep) == 6
     duplicate = chunks[0].model_copy(update={"id": "different-id"})
     assert len(select_evidence([chunks[0], duplicate], date(2025, 2, 10), 7, token_budget=10000)) == 1
 
 
-def test_vector_cache_is_reused_across_retriever_instances(tmp_path, monkeypatch):
-    chunks = build_chunks(source("memory-cache", "A unique memory cache sentinel passage."))
-    encoder = HashEncoder()
-    initial = Retriever(chunks, encoder, tmp_path)
-    initial._document_vectors()
-    assert initial.encoded_vectors == 1
+def test_deep_selection_prioritizes_different_documents():
+    chunks = []
+    for sid in ("s1", "s2", "s3"):
+        chunks += build_chunks(source(sid, (f"{sid} financial evidence. " * 220)))[:2]
+    ranked = chunks[:2] + chunks[2:4] + chunks[4:]
+    selected = select_evidence(ranked, date(2025, 2, 10), 7, limit=3,
+                               token_budget=100000, max_per_source=3, min_sources=3)
+    assert len({chunk.source_id for chunk in selected}) == 3
 
-    def unexpected_disk_read(*args, **kwargs):
-        raise AssertionError("Expected the process vector cache to avoid disk I/O")
 
-    monkeypatch.setattr("finnews.retrieval.np.load", unexpected_disk_read)
-    replay = Retriever(chunks, encoder, tmp_path)
-    replay._document_vectors()
-    assert replay.cached_vectors == 1
-    assert replay.encoded_vectors == 0
+def test_industry_measurements_rank_ahead_of_publisher_boilerplate(tmp_path):
+    boilerplate = source("about", "Apple outlook growth research. Market share analysis advisory services.")
+    measurement = source("tracker", "Apple's PC shipments grew 10.7% in the third quarter of 2025.")
+    chunks = build_chunks(boilerplate) + build_chunks(measurement)
+    for chunk in chunks:
+        chunk.source_kind = "industry"
+    retriever = Retriever(chunks, HashEncoder(), tmp_path)
+    chosen = retriever.retrieve("Apple outlook growth research", date(2025, 2, 10), 30,
+                                mode="bm25", limit=1, industry_name="Apple")
+    assert chosen[0].source_id == "tracker"
 
 
 def test_retrieval_respects_pool_exclusions_and_cache(tmp_path):
@@ -151,3 +133,43 @@ def test_demo_encoder_is_deterministic_and_labelled():
 
 def test_empty_pool_returns_no_evidence(tmp_path):
     assert Retriever([], HashEncoder(), tmp_path).retrieve("any", date(2025, 2, 10), 7) == []
+
+
+def test_token_offsets_uses_fast_tokenizer_backend():
+    class Backend:
+        def __init__(self):
+            self.truncation = True
+
+        def no_truncation(self):
+            self.truncation = False
+
+        def encode(self, text, add_special_tokens=False):
+            assert not self.truncation
+            return type("Encoding", (), {"offsets": [(0, len(text))]})()
+
+    class FastTokenizer:
+        backend_tokenizer = Backend()
+
+        def __call__(self, *args, **kwargs):
+            raise AssertionError("Fast backend should provide offsets directly")
+
+    tokenizer = FastTokenizer()
+    assert _token_offsets(tokenizer, "short text") == [(0, 10)]
+    assert tokenizer.backend_tokenizer.truncation is True
+
+
+def test_vector_cache_is_reused_across_retriever_instances(tmp_path, monkeypatch):
+    chunks = build_chunks(source("memory-cache", "A unique memory cache sentinel passage."))
+    encoder = HashEncoder()
+    initial = Retriever(chunks, encoder, tmp_path)
+    initial._document_vectors()
+    assert initial.encoded_vectors == 1
+
+    def unexpected_disk_read(*args, **kwargs):
+        raise AssertionError("Expected the process vector cache to avoid disk I/O")
+
+    monkeypatch.setattr("finnews.retrieval.np.load", unexpected_disk_read)
+    replay = Retriever(chunks, encoder, tmp_path)
+    replay._document_vectors()
+    assert replay.cached_vectors == 1
+    assert replay.encoded_vectors == 0

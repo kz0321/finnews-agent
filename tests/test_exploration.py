@@ -7,6 +7,7 @@ import pytest
 from finnews.followup import _evidence, answer_question, requested_finding
 from finnews.models import Brief, Chunk, Finding, Query, RunRecord, Source
 from finnews.presentation import highlighted_html, publication_timeline, reader_document
+from finnews.pipeline import evidence_coverage
 from finnews.service import DEMO_DATASET, load_corpus, research
 
 
@@ -52,24 +53,23 @@ def test_reader_uses_original_offsets_and_legacy_fallback():
         reader_document(chunk.model_copy(update={"text": "Modified"}), [source])
 
 
-def test_timeline_filters_cutoff_and_pool_and_orders_publication_dates():
-    record, chunk, source = bundle()
-    others = [source.model_copy(update={"id": sid, "published_at": day}) for sid, day in [
-        ("old", date(2024, 1, 1)), ("future", date(2025, 2, 1)), ("unknown", None),
-        ("outside", date(2025, 1, 10))]]
-    record.query.source_ids += ["old", "future", "unknown"]
-    entries = publication_timeline(record, [chunk], [source] + others)
-    assert [e.source_id for e in entries] == ["old", "s1"]
-    assert entries[0].background and not entries[1].background
-    assert entries[1].finding_ids == ("F1", "F3") and entries[1].chunk_id == "c1"
-    assert publication_timeline(record, [chunk], [])[0].source_id == "s1"
-
-
 def test_second_finding_means_display_position_not_missing_id():
     record, _, _ = bundle()
     assert requested_finding(record, "第二条结论什么意思？").id == "F3"
     assert requested_finding(record, "解释一下 F1").id == "F1"
     assert requested_finding(record, "第九条") is None
+
+
+def test_uncited_archived_evidence_is_searchable_and_counted_once():
+    record, chunk, _ = bundle()
+    peer = chunk.model_copy(update={"source_id": "peer", "id": "c2", "source_tier": 4,
+                                    "text": "同行毛利率提升"})
+    record.query.source_ids.append("peer")
+    pool = [chunk, peer, peer.model_copy(update={"id": "c3"}),
+            peer.model_copy(update={"source_id": "outside", "id": "c4"})]
+    selected, _ = _evidence(record, pool, "同行毛利率如何？", [])
+    assert selected[0].source_id == "peer"
+    assert evidence_coverage(record, pool) == [(1, 1, 1), (2, 0, 0), (3, 0, 0), (4, 1, 0)]
 
 
 @pytest.mark.parametrize("counter,budget", [("bytes", 6000), ("cl100k", 1500)])
@@ -132,7 +132,7 @@ async def test_real_answer_is_verified_and_leaves_original_report_unchanged():
                                    history=[{"question": "第一条讲了什么？", "secret_gold": "DO_NOT_INCLUDE"}])
     assert answer.status == "answered" and len(answer.findings) == 1
     assert [c["stage"] for c in answer.calls] == ["followup", "followup_verify"]
-    assert answer.checks[0].original_spans[0]["start"] == chunk.start
+    assert answer.checks[0].quotation in chunk.text
     assert "DO_NOT_INCLUDE" not in provider.prompts[0][0]
     assert record.model_dump_json() == before
 
@@ -186,3 +186,16 @@ async def test_failed_report_and_invalid_questions_do_not_call_model():
     for question in ["  ", "a" * 1201]:
         with pytest.raises(ValueError):
             await answer_question(record, [chunk], question, provider=provider)
+
+
+def test_timeline_filters_cutoff_and_pool_and_orders_publication_dates():
+    record, chunk, source = bundle()
+    others = [source.model_copy(update={"id": sid, "published_at": day}) for sid, day in [
+        ("old", date(2024, 1, 1)), ("future", date(2025, 2, 1)), ("unknown", None),
+        ("outside", date(2025, 1, 10))]]
+    record.query.source_ids += ["old", "future", "unknown"]
+    entries = publication_timeline(record, [chunk], [source] + others)
+    assert [e.source_id for e in entries] == ["old", "s1"]
+    assert entries[0].background and not entries[1].background
+    assert entries[1].finding_ids == ("F1", "F3") and entries[1].chunk_id == "c1"
+    assert publication_timeline(record, [chunk], [])[0].source_id == "s1"

@@ -15,6 +15,18 @@ def _json(record):
     return json.dumps(record, ensure_ascii=False, default=str)
 
 
+def valid_chunk_offsets(chunk, source):
+    if not 0 <= chunk.start < chunk.end <= len(source.text):
+        return False
+    if source.text[chunk.start:chunk.end] != chunk.text:
+        return False
+    header = chunk.table_header
+    return header is None or (
+        0 <= header.start < header.end <= chunk.start
+        and source.text[header.start:header.end] == header.text
+    )
+
+
 class EvidenceStore:
     def __init__(self, path):
         self.path = Path(path)
@@ -68,17 +80,16 @@ class EvidenceStore:
 
     def save_chunks(self, chunks):
         with self._connect() as db:
-            source_text = {}
+            sources = {}
             for chunk in chunks:
-                if chunk.source_id not in source_text:
+                if chunk.source_id not in sources:
                     row = db.execute("SELECT record_json FROM sources WHERE id=?", (chunk.source_id,)).fetchone()
                     if not row:
                         raise ValueError("Save a source before its chunks")
-                    source_text[chunk.source_id] = json.loads(row[0])["text"]
-                if source_text[chunk.source_id][chunk.start:chunk.end] != chunk.text:
+                    sources[chunk.source_id] = Source.model_validate_json(row[0])
+                source = sources[chunk.source_id]
+                if not valid_chunk_offsets(chunk, source):
                     raise ValueError("Chunk offsets do not reproduce the original saved source span")
-                source = Source.model_validate_json(db.execute(
-                    "SELECT record_json FROM sources WHERE id=?", (chunk.source_id,)).fetchone()[0])
                 if any(getattr(chunk, key) != getattr(source, key)
                        for key in ("company", "url", "title", "published_at")):
                     raise ValueError("Chunk metadata differs from its immutable source snapshot")
@@ -86,7 +97,8 @@ class EvidenceStore:
                 if existing:
                     saved = Chunk.model_validate_json(existing[0])
                     if any(getattr(saved, key) != getattr(chunk, key) for key in
-                           ("source_id", "start", "end", "text", "company", "url", "title", "published_at")):
+                           ("source_id", "start", "end", "text", "company", "url", "title", "published_at",
+                            "table_header")):
                         raise ValueError("Chunk ID already belongs to a different immutable span")
                 db.execute("""INSERT INTO chunks VALUES(?,?,?,?,?)
                     ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json""",
@@ -136,6 +148,23 @@ class EvidenceStore:
         with self._connect() as db:
             rows = db.execute("SELECT record_json FROM runs ORDER BY rowid DESC LIMIT ?", (max(0, int(limit)),))
             return [json.loads(row[0]) for row in rows]
+
+    def list_run_summaries(self, limit=100):
+        """Return compact archive rows without loading source or chunk text."""
+        with self._connect() as db:
+            rows = db.execute("SELECT created_at,record_json FROM runs ORDER BY rowid DESC LIMIT ?",
+                              (max(0, int(limit)),))
+            result = []
+            for created_at, payload in rows:
+                record = json.loads(payload)
+                query = record.get("query", {})
+                result.append({"id": record.get("id"), "created_at": created_at,
+                    "company": query.get("company"), "as_of": query.get("as_of"),
+                    "focus": query.get("focus"), "variant": record.get("variant"),
+                    "status": record.get("status"),
+                    "findings": len((record.get("brief") or {}).get("findings", [])),
+                    "seconds": record.get("timings", {}).get("total_seconds")})
+            return result
 
     def get_calls(self, run_id):
         with self._connect() as db:

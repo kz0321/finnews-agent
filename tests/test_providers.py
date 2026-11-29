@@ -8,8 +8,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from finnews.collect import allowed_url, collect_sources, metadata_date
-from finnews.models import Query
+from finnews.collect import (_clean_extracted_text, allowed_url, classify_source, collect_sources, issuer_matches,
+                             metadata_date, relevant_source_url, source_quality)
+from finnews.models import Query, Source
 from finnews.providers import HostedProvider, ProviderConfig, ProviderError
 
 
@@ -88,10 +89,76 @@ def test_publication_metadata_and_host_boundaries():
     assert metadata_date('<script type="application/ld+json">{"dateModified":"2025-01-30"}</script>') is None
     assert metadata_date('<script type="application/ld+json">{"datePublished":"2025-01-30"}</script>') == date(2025, 1, 30)
     assert metadata_date('<meta name="date" content="2025-01-30"><meta name="date" content="2025-02-01">') is None
+    assert metadata_date('<div>PRESS RELEASE January 30, 2025</div>') == date(2025, 1, 30)
+    assert metadata_date('<meta name="date" content="unknown"><div>PRESS RELEASE January 30, 2025</div>') == date(2025, 1, 30)
     assert allowed_url("https://investor.apple.com/release", ["apple.com"])
+    assert relevant_source_url("AAPL", "https://www.apple.com/newsroom/2025/01/apple-reports-results/")
+    assert relevant_source_url("AAPL", "https://investor.apple.com/earnings/default.aspx")
+    assert not relevant_source_url("AAPL", "https://podcasts.apple.com/us/podcast/example")
     for bad in ("https://apple.com.evil.test/a", "https://apple.com@evil.test/a", "http://apple.com/a",
                 "https://apple.com:8080/a", "https://apple.com.invalid/a"):
         assert not allowed_url(bad, ["apple.com"])
+
+
+def test_hkex_issuer_requires_cover_or_stock_code():
+    url = "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1118/2026111800448.pdf"
+    assert issuer_matches("0700.HK", url, "(Stock Codes: 700 (HKD counter) and 80700 (RMB counter))")
+    assert issuer_matches("0700.HK", url, "騰訊控股有限公司\n業績公告")
+    assert issuer_matches("0700.HK", url, "股份代號：００７００")
+    assert not issuer_matches("0700.HK", url, "eSun Holdings Limited\nStock Code: 571\nTencent is a customer.")
+    assert not issuer_matches("0700.HK", url, "News mentions Tencent Holdings Limited among others.")
+
+
+def test_source_tiers_and_quality_gate():
+    assert classify_source("https://www.sec.gov/Archives/edgar/data/1/a.htm", ("apple.com",), "AAPL")[:2] == (1, "regulator")
+    assert classify_source("https://www.reuters.com/technology/a", ("apple.com",), "AAPL")[:2] == (3, "media")
+    rows = [
+        Source(id=f"s{i}", company="AAPL", url=f"https://example{i}.com/a", title="x",
+               text="financial evidence", published_at=date(2025, 1, 20),
+               publisher=("apple.com", "sec.gov", "reuters.com", "cnbc.com", "apple.com")[i],
+               source_kind=("official", "regulator", "media", "media", "official")[i])
+        for i in range(5)
+    ]
+    assert source_quality(rows, date(2025, 1, 31))["met"] is True
+
+
+def test_extracted_financial_tables_keep_rows():
+    raw = "Revenue\t2025\t2024\nProducts\t$10\t$9\n\n\nServices\t$5\t$4"
+    cleaned = _clean_extracted_text(raw)
+    assert cleaned.splitlines() == ["Revenue 2025 2024", "Products $10 $9", "", "Services $5 $4"]
+
+
+async def test_direct_collection_seeks_external_sources_even_after_quality_gate(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-tavily")
+    calls = []
+    domains = [
+        ("https://apple.com/newsroom/2025/01/a", "Apple release A"),
+        ("https://apple.com/newsroom/2025/01/b", "Apple release B"),
+        ("https://sec.gov/Archives/edgar/data/320193/report.htm", "SEC filing"),
+        ("https://reuters.com/technology/apple-a", "Reuters analysis of Apple"),
+        ("https://cnbc.com/2025/01/20/apple-a.html", "CNBC analysis of Apple"),
+        ("https://cnbc.com/amp/2025/01/20/apple-a.html", "CNBC analysis of Apple"),
+        ("https://cnbc.com/2025/01/20/other.html", "Other company earnings"),
+        ("https://sec.gov/Archives/edgar/data/320193/aapl-20260926.htm", "aapl-20260926"),
+    ]
+
+    def response(request):
+        assert request.url.path == "/search"
+        calls.append(json.loads(request.content))
+        rows = [{"url": url, "title": title, "raw_content": (title + " financial evidence. ") * 20,
+                 "published_date": "2025-01-20T00:00:00Z"} for url, title in domains]
+        return httpx.Response(200, json={"results": rows, "usage": {"credits": 1}})
+
+    query = Query(id="multi", company="AAPL", as_of=date(2025, 1, 31), report_depth="deep")
+    sources = await collect_sources(query, transport=httpx.MockTransport(response))
+    assert len(calls) == 7
+    risk_search = next(c for c in calls if "material risks" in c["query"])
+    assert "apple.com" not in risk_search["include_domains"]
+    assert "reuters.com" in risk_search["include_domains"]
+    assert len(sources) == 5
+    assert all("other.html" not in source.url for source in sources)
+    assert all("2026" not in source.url for source in sources)
+    assert source_quality(sources, query.as_of)["met"] is True
 
 
 async def test_collection_never_uses_search_snippets(monkeypatch, tmp_path):
@@ -100,10 +167,11 @@ async def test_collection_never_uses_search_snippets(monkeypatch, tmp_path):
     text = "Apple announced revenue of $100 billion for its fiscal quarter. " * 4
     rows = [
         {"url": "https://apple.com/snippet", "content": text},
-        {"url": "https://apple.com/release", "raw_content": text, "title": "Release"},
-        {"url": "https://apple.com/copy", "raw_content": text},
+        {"url": "https://apple.com/newsroom/release", "raw_content": text, "title": "Release"},
+        {"url": "https://apple.com/newsroom/copy", "raw_content": text},
         {"url": "https://apple.com.evil.test/release", "raw_content": text + "invalid"},
-        {"url": "https://apple.com/future", "raw_content": text + "future"},
+        {"url": "https://apple.com/newsroom/2026/02/future", "raw_content": text + "future"},
+        {"url": "https://podcasts.apple.com/us/podcast/earnings", "raw_content": text + "podcast"},
     ]
 
     class Researcher:
@@ -119,7 +187,7 @@ async def test_collection_never_uses_search_snippets(monkeypatch, tmp_path):
             return rows
 
     def response(request):
-        value = "2025-02-20" if request.url.path == "/future" else "2025-01-30"
+        value = "2025-01-30"
         return httpx.Response(200, headers={"content-type": "text/html"},
                               text=f'<html><head><meta property="article:published_time" content="{value}"></head>'
                                    f'<body><article>{text}</article></body></html>')
@@ -131,7 +199,10 @@ async def test_collection_never_uses_search_snippets(monkeypatch, tmp_path):
     assert len(sources) == 1
     assert sources[0].published_at == date(2025, 1, 30)
     assert sources[0].text == text.strip()
-    assert "secret" not in path.read_text()
+    audit = path.read_text()
+    assert "secret" not in audit
+    assert "future_url_month" in audit
+    assert "unrelated_official_path" in audit
 
 
 @pytest.fixture
@@ -149,6 +220,13 @@ def compatible_server():
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(b'{"error":{"message":"unavailable","type":"server_error"}}')
+                return
+            if not body.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"choices": [{"message": {"content": '{"ok":true}'}}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105}}).encode())
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

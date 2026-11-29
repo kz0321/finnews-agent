@@ -13,6 +13,45 @@ from .followup import answer_question
 from .presentation import highlighted_html, publication_timeline, reader_document
 
 
+def render_agent_run(record):
+    from .collect import TOPIC_LABELS
+
+    trace = {row["state"]: row for row in record.trace}
+    timing = record.timings
+    stats = st.columns(4)
+    stats[0].metric("入选证据片段", len(record.selected_ids))
+    stats[1].metric("通过核验的结论", sum(check.status == "supported" for check in record.checks))
+    stats[2].metric("本地补证轮次", int("recover" in trace))
+    stats[3].metric("模型调用", len(record.calls))
+    omitted = len(trace.get("invalid_citations", {}).get("finding_ids", []))
+    if rejected := timing.get("issuer_rejected_count", 0):
+        st.write(f"发行人校验排除了 {rejected} 份港交所资料。")
+    if omitted:
+        st.write(f"排除了 {omitted} 条引用编号无法定位的草稿结论，继续核验其余结论。")
+
+    for index, topics in enumerate(timing.get("search_plan", []), 1):
+        labels = "、".join(TOPIC_LABELS.get(topic, topic) for topic in topics)
+        st.write(f"第 {index} 轮搜索 · {labels}")
+    if "verify" in trace:
+        recovered = trace.get("recovered", {}).get("new_chunk_ids", [])
+        if "revise" in trace:
+            unresolved = trace.get("finish", {}).get("unresolved_ids", [])
+            flagged = len(trace["revise"].get("flagged_ids", []))
+            st.write(f"核验标出 {flagged} 条待修订，补入 {len(recovered)} 个原文片段。"
+                     f"最终留下 {len(unresolved)} 条未解决的草稿结论。")
+        elif trace.get("finish", {}).get("reason") == "all_checks_passed":
+            st.write("首轮核验通过，结束任务。")
+
+    remembered = timing.get("memory_priority")
+    if remembered:
+        label = TOPIC_LABELS.get(remembered["topic"], remembered["topic"])
+        st.write(f"读取上次缺口 · {label} · {remembered['as_of']} · 档案 {remembered['run_id'][:8]}")
+    gaps = list(dict.fromkeys([*timing.get("source_quality", {}).get("remaining_gaps", []),
+                               *timing.get("unresolved_search_topics", [])]))
+    if gaps and record.query.report_depth == "deep" and record.variant == "B2" and record.status == "completed":
+        st.write("留给下一次同主题研究 · " + "、".join(TOPIC_LABELS.get(topic, topic) for topic in gaps))
+
+
 def focus_reference(run_id, chunk_id, quotation="", slot="brief"):
     """A callback runs before rerendering so the adjacent reader updates immediately."""
     st.session_state[f"reader_chunk_{run_id}_{slot}"] = chunk_id
@@ -35,9 +74,10 @@ def render_reader(record, chunks, sources, slot="brief"):
     chunk = available[cid]
     focus = st.session_state.get(f"reader_focus_{record.id}_{slot}", {})
     quotation = focus.get("quotation", "") if focus.get("chunk_id") == cid else ""
-    if not quotation:
+    if focus.get("chunk_id") != cid:
         quotation = next((c.quotation for c in record.checks
-                          if cid in c.evidence_ids and c.quotation and c.quotation in chunk.text), "")
+                          if c.status == "supported" and cid in c.evidence_ids
+                          and c.quotation and c.quotation in chunk.text), "")
     st.write(chunk.title)
     st.caption(f"资料发布日期：{chunk.published_at or '未知'} · 来源：{chunk.source_id}")
     if chunk.published_at is None:
@@ -49,6 +89,9 @@ def render_reader(record, chunks, sources, slot="brief"):
     full = st.toggle("查看完整原文", key=f"reader_full_{record.id}_{slot}")
     try:
         text, passage, has_original = reader_document(chunk, sources)
+        if chunk.table_header:
+            st.caption("原表表头 · 财期和单位")
+            st.code(chunk.table_header.text, language=None)
         with st.container(height=510, border=True):
             st.html(highlighted_html(text, passage, quotation, full=full))
         if not has_original:
@@ -94,9 +137,6 @@ def render_timeline(record, chunks, sources):
                     args=(record.id, entry.chunk_id, "", "timeline"))
         if not shown:
             st.info("当前筛选下没有资料，请调整筛选条件。")
-        undated = len({s.id for s in sources if s.id in record.query.source_ids and s.published_at is None})
-        if undated:
-            st.caption(f"另有 {undated} 份日期未知的资料，未放入时间线，可在证据资料库中查看。")
     with reader:
         render_reader(record, chunks, sources, slot="timeline")
 
@@ -127,7 +167,7 @@ def render_followups(record, chunks, sources):
         question = st.chat_input("例如：第二条结论的依据是什么？", key=f"question_{record.id}", max_chars=1200,
                                  disabled=disabled or len(messages) >= 20)
         asked = question or suggested
-        if asked:
+        if asked and asked.strip():
             with st.spinner("正在查找并核对本报告中的证据…"):
                 answer = asyncio.run(answer_question(record, chunks, asked, history=messages))
                 messages.append(answer.model_dump(mode="json"))

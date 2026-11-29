@@ -2,8 +2,9 @@ from datetime import date
 
 import pytest
 
-from finnews.models import Source
+from finnews.models import Query, Source
 from finnews.retrieval import build_chunks
+from finnews.service import load_collection_cache, save_collection_cache
 from finnews.store import EvidenceStore
 
 
@@ -46,5 +47,17 @@ def test_run_and_call_audit_is_atomic_and_idempotent(tmp_path):
     assert store.get_calls("run1") == record["calls"]
     assert store.get_run("missing") is None
     assert store.list_runs(limit=1) == [record]
+    summary = store.list_run_summaries(limit=1)[0]
+    assert summary["id"] == "run1"
+    assert summary["status"] == "completed"
     store.log_call({"run_id": "run2", "stage": "draft"})
     assert store.get_calls("run2")[0]["stage"] == "draft"
+
+
+def test_custom_company_and_collection_cache(tmp_path):
+    query = Query(id="custom", company=" tsla ", as_of=date(2025, 2, 10), source_ids=["s"])
+    assert query.company == "TSLA"
+    source = item().model_copy(update={"company": "TSLA"})
+    save_collection_cache(tmp_path, query, [source], ("tesla.com",))
+    assert load_collection_cache(tmp_path, query, ("tesla.com",)) == [source]
+    assert load_collection_cache(tmp_path, query, ("other.example",)) is None

@@ -6,8 +6,9 @@ import asyncio
 import json
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
-from .models import COMPANIES, Query
+from .models import Query
 from .service import DEMO_DATASET, data_dir, load_corpus, research
 
 
@@ -27,10 +28,15 @@ def parser():
         if name != "demo":
             cmd.add_argument("--demo", action="store_true", help="Synthetic fixtures and hash encoder only")
     collect = sub.add_parser("collect")
-    collect.add_argument("--company", choices=COMPANIES, required=True)
+    collect.add_argument("--company", required=True, help="Ticker or short company code")
+    collect.add_argument("--company-name", default=None)
+    collect.add_argument("--domains", nargs="*", default=None,
+                         help="Official domains required for companies outside the built-in list")
     collect.add_argument("--as-of", type=date.fromisoformat, required=True)
     collect.add_argument("--days", type=int, choices=[7, 30], default=30)
     collect.add_argument("--focus", default="earnings, material announcements and risks")
+    collect.add_argument("--language", choices=["en", "zh-CN"], default="zh-CN")
+    collect.add_argument("--depth", choices=["standard", "deep"], default="deep")
     collect.add_argument("--output", type=Path, default=None)
     validate = sub.add_parser("validate")
     validate.add_argument("dataset", type=Path)
@@ -92,9 +98,11 @@ async def execute(args):
     if args.command == "collect":
         from .collect import collect_sources
         query = Query(id=f"live-{args.company}-{args.as_of}", company=args.company, as_of=args.as_of,
-                      window_days=args.days, focus=args.focus)
-        sources = await collect_sources(query, audit_path=root / "collection-audit.json")
-        query.source_ids = [s.id for s in sources][:8]
+                      window_days=args.days, focus=args.focus, language=args.language,
+                      report_depth=args.depth)
+        sources = await collect_sources(query, audit_path=root / "collection-audits" / f"{uuid4().hex}.json",
+                                        allowed_domains=args.domains, company_name=args.company_name)
+        query.source_ids = [s.id for s in sources][:16]
         output = root / "collected.json"
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps({"schema_version": 1, "dataset_kind": "real",

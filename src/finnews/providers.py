@@ -37,7 +37,7 @@ class ProviderConfig:
             raise ValueError("Timeout and max_tokens must be positive")
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *, max_tokens=1800):
         def price(name):
             value = os.getenv(name, "").strip()
             if not value:
@@ -51,6 +51,7 @@ class ProviderConfig:
             api_key=os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY", ""),
             base_url=os.getenv("LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.deepseek.com",
             model=os.getenv("LLM_MODEL") or os.getenv("OPENAI_MODEL") or "deepseek-flash",
+            max_tokens=max_tokens,
             input_price=price("LLM_INPUT_PRICE_PER_MILLION"),
             output_price=price("LLM_OUTPUT_PRICE_PER_MILLION"),
         )
@@ -186,8 +187,8 @@ class HostedProvider:
         self.researcher_factory = researcher_factory
 
     @classmethod
-    def from_env(cls):
-        return cls(ProviderConfig.from_env())
+    def from_env(cls, *, max_tokens=1800):
+        return cls(ProviderConfig.from_env(max_tokens=max_tokens))
 
     async def generate(self, stage: str, prompt: str, evidence_context: str = "") -> str:
         # One stage deadline includes all network attempts and backoff.

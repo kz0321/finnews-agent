@@ -10,8 +10,8 @@ from typing import Literal
 from pydantic import Field
 
 from .models import Brief, Finding, FindingCheck, Record, Verification
-from .pipeline import _prompt, deterministic_checks, parse_json
-from .providers import HostedProvider, ProviderError
+from .pipeline import _prompt, deterministic_checks, parse_json, report_findings
+from .providers import HostedProvider
 from .retrieval import (DEFAULT_MAX_CHUNKS_PER_SOURCE, SMALL_POOL_MAX_CHUNKS_PER_SOURCE,
                         financial_tokens, render_context, select_evidence)
 
@@ -33,6 +33,7 @@ class FollowupAnswer(Record):
 
 TOPICS = {
     "风险": "risk delay disruption uncertainty deliveries supplier",
+    "现金流": "cash flow operating financing investing", "毛利": "gross margin profit",
     "收入": "revenue sales", "营收": "revenue sales",
     "利润": "profit income margin", "业绩": "revenue earnings profit",
     "公告": "announced announcement published", "供应链": "supplier supply delay manufacturing",
@@ -41,8 +42,8 @@ ORDINALS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5}
 
 
 def requested_finding(record, question):
-    findings = record.brief.findings if record.brief else []
-    explicit = re.search(r"\bF\d+\b", question, re.I)
+    findings = report_findings(record)
+    explicit = re.search(r"(?<![A-Za-z0-9])F\d+(?![A-Za-z0-9])", question, re.I)
     if explicit:
         return next((f for f in findings if f.id.upper() == explicit.group().upper()), None)
     ordinal = re.search(r"第\s*([一二三四五]|\d+)\s*条", question)
@@ -52,16 +53,20 @@ def requested_finding(record, question):
     return None
 
 
+def _tokens(text):
+    tokens = {t for t in financial_tokens(text) if re.search(r"[a-zA-Z0-9]", t)}
+    for phrase in re.findall(r"[\u3400-\u9fff]+", text):
+        tokens.update(phrase[i:i + 2] for i in range(len(phrase) - 1))
+    return tokens
+
+
 def _terms(question):
     expanded = question + " " + " ".join(v for k, v in TOPICS.items() if k in question)
-    return {t for t in financial_tokens(expanded) if re.search(r"[a-zA-Z0-9]", t)}
+    return _tokens(expanded)
 
 
 def _evidence(record, chunks, question, history):
-    allowed_ids = set(record.selected_ids)
-    if record.brief:
-        allowed_ids.update(cid for f in record.brief.findings for cid in f.evidence_ids)
-    available = [c for c in chunks if c.id in allowed_ids and c.source_id in record.query.source_ids
+    available = [c for c in chunks if c.source_id in record.query.source_ids
                  and c.company == record.query.company and c.published_at and c.published_at <= record.query.as_of]
     target = requested_finding(record, question)
     if target is None and re.search(r"这条|它|刚才|那么", question) and history:
@@ -69,9 +74,10 @@ def _evidence(record, chunks, question, history):
     terms = _terms(question)
     ranked = sorted(available, key=lambda c: (
         -(int(target is not None and c.id in target.evidence_ids)),
-        -len(terms & set(financial_tokens(c.title + " " + c.text))), c.id))
+        -len(terms & _tokens(c.title + " " + c.text)), -(c.id in record.selected_ids), c.id))
     token_budget = 1500 if os.getenv("FINNEWS_TOKEN_COUNTER", "bytes") == "cl100k" else 6000
-    per_source = SMALL_POOL_MAX_CHUNKS_PER_SOURCE if len(record.query.source_ids) <= 2 else DEFAULT_MAX_CHUNKS_PER_SOURCE
+    per_source = (SMALL_POOL_MAX_CHUNKS_PER_SOURCE if len(record.query.source_ids) <= 2
+                  else DEFAULT_MAX_CHUNKS_PER_SOURCE)
     return select_evidence(ranked, record.query.as_of, record.query.window_days,
                            limit=6, token_budget=token_budget, max_per_source=per_source), target
 
@@ -91,7 +97,7 @@ def _demo_answer(answer, record, selected, target):
         for sentence in sentences:
             if len(sentence.split()) < 5 or sentence.startswith(("Synthetic classroom", "This background")):
                 continue
-            score = len(terms & set(financial_tokens(sentence)))
+            score = len(terms & _tokens(sentence))
             if score or target is not None or broad:
                 candidates.append((score, sentence, chunk))
     seen = set()
@@ -101,11 +107,11 @@ def _demo_answer(answer, record, selected, target):
         seen.add(sentence)
         fid = f"A{len(answer.findings) + 1}"
         answer.findings.append(Finding(id=fid, text=sentence, evidence_ids=[chunk.id]))
-        offset = chunk.text.index(sentence)
+        offset = chunk.start + chunk.text.index(sentence)
         answer.checks.append(FindingCheck(finding_id=fid, status="supported", evidence_ids=[chunk.id],
-            quotation=sentence, reason="Offline exact evidence lookup, not model reasoning.",
+            quotation=sentence, reason="Exact match in the saved passage.",
             original_spans=[{"chunk_id": chunk.id, "source_id": chunk.source_id,
-                             "start": chunk.start + offset, "end": chunk.start + offset + len(sentence)}]))
+                             "start": offset, "end": offset + len(sentence)}]))
         if len(answer.findings) == (1 if target else 3):
             break
     if answer.findings:
@@ -126,7 +132,7 @@ async def answer_question(record, chunks, question, *, history=(), provider=None
     selected, target = _evidence(record, chunks, question, history)
     if not selected:
         return answer
-    if re.search(r"第\s*([一二三四五]|\d+)\s*条|\bF\d+\b", question, re.I) and target is None:
+    if re.search(r"第\s*([一二三四五]|\d+)\s*条|(?<![A-Za-z0-9])F\d+(?![A-Za-z0-9])", question, re.I) and target is None:
         answer.note = "报告中没有这条结论，请使用页面上显示的结论编号。"
         return answer
     if record.dataset_kind != "real":
@@ -138,7 +144,9 @@ async def answer_question(record, chunks, question, *, history=(), provider=None
                 try:
                     provider = HostedProvider.from_env()
                 except ValueError:
-                    raise ProviderError("Follow-up provider is not configured", code="CONFIGURATION_ERROR") from None
+                    answer.status, answer.error_code = "failed", "CONFIGURATION_ERROR"
+                    answer.note = "请先配置报告追问所用的模型服务。"
+                    return answer
             context = render_context(selected)
             payload = {"question": question, "query": record.query.model_dump(mode="json"),
                 "report_status": record.status, "report": record.brief.model_dump(mode="json") if record.brief else None,
